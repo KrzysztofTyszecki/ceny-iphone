@@ -66,16 +66,16 @@ Kurs walut telefon pobiera sam, bezpośrednio z oficjalnego API NBP (tabela A, k
 
 | Sklep | Oficjalne API cen? | Legalny i stabilny sposób (w `backend/config.toml`) | Stan po instalacji |
 |---|---|---|---|
-| **Amazon UK** | **Tak** – Amazon **Creators API** (następca PA-API 5, wycofanego w 2026 r.) | `amazon-creators-api` – wymaga konta Amazon Associates UK z dostępem do Creators API (Amazon stawia wymogi sprzedażowe). Alternatywa: `keepa-api` (oficjalne, **płatne** API Keepa). Scrapowanie amazon.co.uk jest zabronione regulaminem – nie jest używane. | wyłączony, dopóki nie dodasz ASIN-ów i kluczy |
+| **Amazon UK** | **Tak** – Amazon **Creators API** (następca PA-API 5, wycofanego w 2026 r.) | `amazon-creators-api` – darmowe, ale wymaga zaakceptowanego konta Amazon Associates UK i co najmniej 10 sprzedaży z linków partnerskich w ostatnich 30 dniach. Alternatywa: `keepa-api` (oficjalne, **płatne** API Keepa). Scrapowanie amazon.co.uk jest zabronione regulaminem – nie jest używane. | wyłączony, dopóki nie dodasz ASIN-ów i kluczy |
 | **Currys** | Nie (publicznie) | `awin-feed` – oficjalny, codzienny feed produktowy Currys w sieci **Awin** (program 1599) po akceptacji jako wydawca. Zapasowo `structured-data` (adresy produktów już wpisane). | działa od razu przez `structured-data`*, feed po dodaniu sekretu |
 | **John Lewis** | Nie | Katalog produktów w programie partnerskim (**Impact**) → `merchant-feed` (format Google). Zapasowo `structured-data` (adres wpisany). | `structured-data`* od razu |
-| **Apple UK** | Nie | Brak programu z feedem cen. `structured-data` na stronie sklepu – Apple może nie publikować schema.org, wtedy źródło zgłosi błąd. Cena Apple to cena katalogowa (£1 299 za 256 GB w dniu premiery). | próba `structured-data`, możliwy błąd |
-| **Media Expert** | Nie | Własny program partnerski Media Expert (także w Webgains) → feed XML (`merchant-feed`). | wymaga adresów produktów lub feedu |
+| **Apple UK** | Nie | `apple-store` – strona „Buy iPhone 18 Pro" zawiera listę wszystkich wariantów (nazwa z pojemnością i kolorem + cena); JSON-LD podaje tylko „od … do …". Nieoficjalne – zmiana strony = błąd źródła. | działa od razu (serwer) |
+| **Media Expert** | Nie | Własny program partnerski Media Expert (także w Webgains) → feed XML (`merchant-feed`). Zapasowo `structured-data` (4 kolory wpisane). | `structured-data`* od razu |
 | **RTV Euro AGD** | Nie | Własny Program Partnerski euro.com.pl → feed (`merchant-feed`). Zapasowo `structured-data` (adresy wpisane). | `structured-data`* od razu |
 | **MediaMarkt** | Nie | Program partnerski (sieci afiliacyjne) → `merchant-feed`. Zapasowo `structured-data` (adresy ofert samego MediaMarkt wpisane; oferty marketplace są odrzucane). | `structured-data`* od razu |
 | **x-kom** | Nie | Program SalesMasters x-kom → feed, jeśli dostępny. Zapasowo `structured-data` (adres wpisany). | `structured-data`* od razu |
-| **Morele** | Nie | Feed z programu partnerskiego (format Google lub Ceneo XML). | wymaga adresów lub feedu |
-| **iDream** (Apple Premium Partner) | Nie | `structured-data` – wklej adresy produktów. | wymaga adresów |
+| **Morele** | Nie | Feed z programu partnerskiego (format Google lub Ceneo XML). Zapasowo `structured-data` (4 karty wpisane) – przyjmowane tylko, gdy strona jawnie podaje Morele jako sprzedawcę (dużo kart to „Market"). | `structured-data`* od razu |
+| **iDream** (Apple Premium Partner) | Nie | `structured-data` (2 kolory wpisane; dopisz kolejne). | `structured-data`* od razu |
 | **iSpot** (autoryzowany sprzedawca) | Nie | jw.; wyłączony domyślnie | wyłączony |
 | **Kurs GBP/PLN** | **Tak** – NBP API (`api.nbp.pl`), zapasowo EBC (`data-api.ecb.europa.eu`) | pobierany bezpośrednio przez telefon | działa od razu |
 
@@ -172,6 +172,9 @@ Koszt: 0 zł (konto GitHub Free, repozytorium publiczne – w plikach nie ma ża
 3. *Actions → price-feed → Run workflow*. W logu kroku „Pobierz i zweryfikuj ceny” widać status każdego sklepu
    i powód odrzucenia ofert.
 
+Nowy adres produktu najprościej sprawdzić workflowem **inspect-page** (*Actions → inspect-page → Run workflow*, wklej adres
+i nazwę sklepu): log pokazuje, co strona publikuje i czy oferta zostałaby przyjęta.
+
 Lokalnie: `python3 backend/aggregator.py --out public/prices.json` (opcjonalnie `--only x-kom`).
 Testy serwera: `python3 -m unittest discover -s backend/tests`.
 
@@ -208,7 +211,7 @@ oferty, historię zmian cen, status każdego źródła oraz datę ostatniego spr
 
 * **APK nie zostało zbudowane w środowisku, w którym powstał projekt** (brak Android SDK i dostępu do repozytoriów Maven).
   Logika rdzenia (`core/`: walidacja, scalanie, progi, parsery feedu i kursów, formatowanie, rozmiary widżetu) została
-  skompilowana kompilatorem Kotlina i przechodzi 33 testy jednostkowe; serwer przechodzi 19 testów na danych syntetycznych.
+  skompilowana kompilatorem Kotlina i przechodzi 33 testy jednostkowe; serwer przechodzi 20 testów na danych syntetycznych.
   Warstwa Androida (widżet, WorkManager, DataStore, Compose) była starannie przejrzana, ale pierwszą kompilację zrobi
   workflow `build-apk` na GitHubie (albo Android Studio) – jeśli coś się nie skompiluje, log wskaże dokładne miejsce.
 * **Ceny ze stron sklepów nie były sprawdzone na żywo** z tego samego powodu – pierwszy przebieg w GitHub Actions pokaże w logu,

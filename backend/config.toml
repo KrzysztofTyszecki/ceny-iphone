@@ -110,8 +110,9 @@ sim_free_by_default = true
 default_shipping = 0.0
 
   [[shops.methods]]
-  type = "structured-data"      # Apple nie ma publicznego API cen; strona może nie zawierać schema.org
-  urls = ["https://www.apple.com/uk/shop/buy-iphone/iphone-18-pro"]   # zweryfikuj adres w przeglądarce
+  type = "apple-store"          # lista wariantów (nazwa z pojemnością i kolorem + cena) ze strony „Buy iPhone 18 Pro"
+  urls = ["https://www.apple.com/uk/shop/buy-iphone/iphone-18-pro"]
+  currency = "GBP"
 
 # =====================================================================================  POLSKA
 # W polskich sklepach telefony są sprzedawane bez simlocka → sim_free_by_default = true.

@@ -17,11 +17,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -38,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -50,6 +54,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import pl.cenyiphone.core.AppState
 import pl.cenyiphone.core.Availability
+import pl.cenyiphone.core.DEVICE_METHOD
 import pl.cenyiphone.core.DealLevel
 import pl.cenyiphone.core.Format
 import pl.cenyiphone.core.FxRate
@@ -81,7 +86,7 @@ fun MainScreen(model: UiModel, onRefresh: () -> Unit, onSaveSettings: (String, B
                     Column {
                         Text("iPhone 18 Pro Max 256 GB", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "nowy · SIM-free · bez umowy",
+                            state.lastAttemptAt?.let { "sprawdzono ${Format.dayMonthTime(it)}" } ?: "jeszcze nie sprawdzano",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -103,16 +108,19 @@ fun MainScreen(model: UiModel, onRefresh: () -> Unit, onSaveSettings: (String, B
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = padding.calculateTopPadding() + 8.dp,
+                top = padding.calculateTopPadding() + 4.dp,
                 bottom = padding.calculateBottomPadding() + 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item { StatusCard(model, onConfigure = { showSettings = true }) }
-            items(Market.entries.toList()) { market -> MarketCard(market, state, now, openUrl) }
             item { FxCard(state.fx, now) }
+            if (state.lastError != null || (!model.loading && model.feedUrl.isBlank())) {
+                item { ProblemCard(model, onConfigure = { showSettings = true }) }
+            }
+            items(Market.entries.toList()) { market -> MarketCard(market, state, now, openUrl) }
             item { HistoryCard(state.history) }
-            item { SourcesCard(state) }
+            item { SourcesCard(state.sources) }
+            item { StatusCard(model) }
             item { RulesCard() }
         }
     }
@@ -133,30 +141,46 @@ fun MainScreen(model: UiModel, onRefresh: () -> Unit, onSaveSettings: (String, B
 // ------------------------------------------------------------------ karty
 
 @Composable
-private fun StatusCard(model: UiModel, onConfigure: () -> Unit) {
-    val s = model.state
-    val now = model.now
+private fun FxCard(fx: FxRate?, now: Long) {
     SectionCard {
-        Text("Status aktualizacji", style = MaterialTheme.typography.titleMedium)
-        if (model.loading) {
-            Text("Wczytywanie…", style = MaterialTheme.typography.bodyMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Kurs GBP/PLN", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            fx?.let { Text(it.source, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        if (fx == null) {
+            Text("Kurs nie został jeszcze pobrany.", style = MaterialTheme.typography.bodyMedium)
         } else {
-            InfoRow("Ostatnie sprawdzenie", s.lastAttemptAt?.let { "${Format.dateTime(it)} (${Format.ago(it, now)})" } ?: "jeszcze nie sprawdzano")
-            InfoRow("Ostatnia poprawna aktualizacja", s.lastSuccessAt?.let { "${Format.dateTime(it)} (${Format.ago(it, now)})" } ?: "brak")
-            s.feedGeneratedAt?.let { InfoRow("Dane serwera z", Format.dateTime(it)) }
-            InfoRow("Sprawdzanie automatyczne", "co ${SyncScheduler.INTERVAL_HOURS} h (WorkManager)")
-            s.lastError?.let {
-                Notice(
-                    error = true,
-                    text = "Ostatnia aktualizacja nie powiodła się: $it. Pokazywane są ostatnie poprawne ceny – " +
-                        "znikną, jeśli będą starsze niż ${Rules.OFFER_MAX_AGE_HOURS} h.",
-                )
+            Text("1 GBP = ${Format.rate(fx.gbpPln)} zł", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                listOfNotNull(
+                    if (fx.source == "NBP") fx.table?.let { "tabela $it" } else "kurs krzyżowy EUR/PLN ÷ EUR/GBP",
+                    "z dnia ${Format.isoDateToPl(fx.effectiveDate)}",
+                    "pobrano ${Format.dayMonthTime(fx.fetchedAt)}",
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!PriceLogic.isFxUsable(fx, now)) {
+                Notice(error = true, text = "Kurs jest nieaktualny – cena UK jest ukryta do czasu pobrania nowego kursu.")
             }
-            s.warnings.forEach { Notice(error = false, text = it) }
-            if (model.feedUrl.isBlank()) {
-                Notice(error = true, text = "Nie ustawiono adresu feedu z cenami (prices.json z Twojego serwera).")
-                Button(onClick = onConfigure) { Text("Ustaw adres feedu") }
-            }
+        }
+    }
+}
+
+@Composable
+private fun ProblemCard(model: UiModel, onConfigure: () -> Unit) {
+    val s = model.state
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        s.lastError?.let {
+            Notice(
+                error = true,
+                text = "Ostatnia aktualizacja nie powiodła się: $it. Pokazywane są ostatnie poprawne ceny – " +
+                    "znikną, jeśli będą starsze niż ${Rules.OFFER_MAX_AGE_HOURS} h.",
+            )
+        }
+        if (model.feedUrl.isBlank()) {
+            Notice(error = true, text = "Nie ustawiono adresu feedu z cenami (prices.json z Twojego serwera).")
+            Button(onClick = onConfigure) { Text("Ustaw adres feedu") }
         }
     }
 }
@@ -165,6 +189,7 @@ private fun StatusCard(model: UiModel, onConfigure: () -> Unit) {
 private fun MarketCard(market: Market, s: AppState, now: Long, openUrl: (String) -> Unit) {
     val offers = PriceLogic.validOffers(market, s.offers, s.fx, now)
     val best = PriceLogic.best(market, s.offers, s.fx, now)
+    var showOthers by rememberSaveable(market.code) { mutableStateOf(false) }
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${market.flag}  ${market.longLabel}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -189,93 +214,121 @@ private fun MarketCard(market: Market, s: AppState, now: Long, openUrl: (String)
                 Spacer(Modifier.width(10.dp))
                 TrendText(market, s.history, now)
             }
-            InfoRow("Sklep", o.shop)
             InfoRow(
-                "Sprzedawca",
-                if (o.sellerVerified) "${o.seller.ifBlank { o.shop }} ✓ zweryfikowany" else o.seller.ifBlank { "nieznany" },
+                "Sklep",
+                if (o.seller.isBlank() || o.seller.equals(o.shop, ignoreCase = true)) "${o.shop} ✓"
+                else "${o.shop} (sprzedawca: ${o.seller}${if (o.sellerVerified) " ✓" else ""})",
             )
-            InfoRow("Cena w sklepie", Format.money(o.price, o.currency))
             InfoRow(
-                "Dostawa standardowa",
-                if (o.shipping == 0.0) "darmowa" else Format.money(o.shipping, o.currency),
+                "Cena",
+                buildString {
+                    append(Format.money(o.price, o.currency))
+                    append(if (o.shipping == 0.0) " + darmowa dostawa" else " + dostawa ${Format.money(o.shipping, o.currency)}")
+                    if (market == Market.UK) s.fx?.let { append("\n× ${Format.rate(it.gbpPln)} zł/£ = ${Format.pln2(best.pricePln)}") }
+                },
             )
-            if (market == Market.UK) {
-                s.fx?.let { fx ->
-                    InfoRow("Po przeliczeniu", "${Format.pln2(best.pricePln)}\n(kurs ${Format.rate(fx.gbpPln)} zł/£, ${fx.source})")
-                }
-            }
-            InfoRow("Kolor", o.color ?: "—")
-            InfoRow("Dostępność", o.availabilityText?.takeIf { it.isNotBlank() } ?: o.availability.labelPl)
-            InfoRow("Sprawdzono", "${Format.dateTime(o.checkedAt)} (${Format.ago(o.checkedAt, now)})")
-            InfoRow("Źródło ceny", sourceLabel(o.source))
+            InfoRow("Wariant", listOfNotNull(o.color, availabilityLabel(o)).joinToString(" · "))
+            InfoRow("Sprawdzono", "${Format.dayMonthTime(o.checkedAt)} · ${sourceShort(o.source)}")
             FilledTonalButton(onClick = { openUrl(o.url) }) { Text("Otwórz ofertę w sklepie") }
         }
         val others = offers.filter { it.first !== best?.offer }
         if (others.isNotEmpty()) {
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            Text("Pozostałe zweryfikowane oferty", style = MaterialTheme.typography.titleSmall)
-            others.forEach { (offer, pln) -> OfferRow(offer, pln, onClick = { openUrl(offer.url) }) }
-        }
-    }
-}
-
-@Composable
-private fun FxCard(fx: FxRate?, now: Long) {
-    SectionCard {
-        Text("Kurs GBP/PLN", style = MaterialTheme.typography.titleMedium)
-        if (fx == null) {
-            Text("Kurs nie został jeszcze pobrany.", style = MaterialTheme.typography.bodyMedium)
-        } else {
-            Text("1 GBP = ${Format.rate(fx.gbpPln)} zł", style = MaterialTheme.typography.titleLarge)
-            InfoRow(
-                "Źródło",
-                if (fx.source == "NBP") listOfNotNull("NBP, kurs średni, tabela A", fx.table).joinToString(" ")
-                else "EBC – kurs krzyżowy (EUR/PLN ÷ EUR/GBP)",
+            HorizontalDivider(Modifier.padding(top = 4.dp))
+            ExpandHeader(
+                title = "Pozostałe oferty",
+                summary = "${others.size}",
+                expanded = showOthers,
+                onToggle = { showOthers = !showOthers },
             )
-            InfoRow("Kurs z dnia", Format.isoDateToPl(fx.effectiveDate))
-            InfoRow("Pobrano", Format.dateTime(fx.fetchedAt))
-            if (!PriceLogic.isFxUsable(fx, now)) {
-                Notice(error = true, text = "Kurs jest nieaktualny – cena UK jest ukryta do czasu pobrania nowego kursu.")
-            }
+            if (showOthers) others.forEach { (offer, pln) -> OfferRow(offer, pln, onClick = { openUrl(offer.url) }) }
         }
     }
 }
 
 @Composable
 private fun HistoryCard(history: List<HistoryEntry>) {
+    var showAll by rememberSaveable { mutableStateOf(false) }
     SectionCard {
         Text("Historia zmian najniższej ceny", style = MaterialTheme.typography.titleMedium)
         if (history.isEmpty()) {
             Text("Historia pojawi się po pierwszych aktualizacjach.", style = MaterialTheme.typography.bodySmall)
         }
+        val limit = if (showAll) 30 else 3
+        var hidden = 0
         for (market in Market.entries) {
             val newestFirst = history.filter { it.market == market }.asReversed()
             if (newestFirst.isEmpty()) continue
-            Text("${market.flag} ${market.longLabel}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
-            newestFirst.take(20).forEachIndexed { i, e -> HistoryRow(e, newestFirst.getOrNull(i + 1)) }
+            hidden += (newestFirst.size - limit).coerceAtLeast(0)
+            Text("${market.flag} ${market.longLabel}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
+            newestFirst.take(limit).forEachIndexed { i, e -> HistoryRow(e, newestFirst.getOrNull(i + 1)) }
+        }
+        if (hidden > 0 || showAll) {
+            TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Pokaż mniej" else "Pokaż starsze ($hidden)") }
         }
     }
 }
 
 @Composable
-private fun SourcesCard(s: AppState) {
+private fun SourcesCard(sources: List<SourceStatus>) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val ok = sources.count { it.state == SourceState.OK }
+    val problems = sources.count { it.state == SourceState.ERROR || it.state == SourceState.NO_MATCH }
+    val off = sources.count { it.state == SourceState.DISABLED }
     SectionCard {
-        Text("Źródła cen (ostatni przebieg serwera)", style = MaterialTheme.typography.titleMedium)
-        if (s.sources.isEmpty()) {
-            Text("Brak informacji – feed nie został jeszcze pobrany.", style = MaterialTheme.typography.bodySmall)
+        ExpandHeader(
+            title = "Źródła cen",
+            summary = if (sources.isEmpty()) "brak danych" else "✓ $ok · ! $problems · – $off",
+            expanded = expanded,
+            onToggle = { expanded = !expanded },
+            titleStyle = MaterialTheme.typography.titleMedium,
+        )
+        if (expanded) {
+            val sorted = sources.sortedWith(
+                compareBy<SourceStatus>({ it.state == SourceState.DISABLED }, { it.market.ordinal }, { it.shop.lowercase() }),
+            )
+            sorted.forEach { src -> key(src.shopKey) { SourceRow(src) } }
         }
-        s.sources.sortedWith(compareBy<SourceStatus>({ it.market.ordinal }, { it.shop.lowercase() })).forEach { src ->
-            val (mark, desc) = when (src.state) {
-                SourceState.OK -> "✓" to "OK · ofert: ${src.offerCount} · ${sourceLabel(src.method ?: "")}"
-                SourceState.NO_MATCH -> "○" to (src.message ?: "brak oferty spełniającej kryteria")
-                SourceState.ERROR -> "!" to "błąd: ${src.message ?: "nieznany"} – zachowano ostatnią poprawną cenę (max ${Rules.OFFER_MAX_AGE_HOURS} h)"
-                SourceState.DISABLED -> "–" to "wyłączone" + (src.message?.let { ": $it" } ?: "")
-            }
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                Text(mark, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(22.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("${src.market.code} · ${src.shop}", style = MaterialTheme.typography.bodyMedium)
-                    Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SourceRow(src: SourceStatus) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val (mark, short) = when (src.state) {
+        SourceState.OK -> "✓" to "${src.offerCount} ${offersWord(src.offerCount)} · ${sourceShort(src.method ?: "")}"
+        SourceState.NO_MATCH -> "○" to "brak pasującej oferty"
+        SourceState.ERROR -> "!" to "błąd"
+        SourceState.DISABLED -> "–" to "wyłączone"
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable { open = !open }
+            .padding(vertical = 6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(mark, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(22.dp))
+            Text("${src.market.code} · ${src.shop}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text(
+                short,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (src.state == SourceState.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Icon(
+                if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (open) "Zwiń" else "Szczegóły",
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (open) {
+            Column(Modifier.padding(start = 22.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                src.method?.let { DetailLine("Metoda", sourceLabel(it)) }
+                src.checkedAt?.let { DetailLine("Sprawdzono", Format.dateTime(it)) }
+                if (src.state == SourceState.OK) DetailLine("Oferty", "${src.offerCount}")
+                src.message?.let { DetailLine("Szczegóły", it) }
+                if (src.state == SourceState.ERROR) {
+                    DetailLine("Skutek", "zachowano ostatnią poprawną cenę tego sklepu (maks. ${Rules.OFFER_MAX_AGE_HOURS} h)")
                 }
             }
         }
@@ -283,21 +336,54 @@ private fun SourcesCard(s: AppState) {
 }
 
 @Composable
+private fun StatusCard(model: UiModel) {
+    val s = model.state
+    val now = model.now
+    var showWarnings by rememberSaveable { mutableStateOf(false) }
+    SectionCard {
+        Text("Aktualizacje", style = MaterialTheme.typography.titleMedium)
+        InfoRow("Ostatnie sprawdzenie", s.lastAttemptAt?.let { "${Format.dateTime(it)} (${Format.ago(it, now)})" } ?: "—")
+        InfoRow("Ostatnia poprawna", s.lastSuccessAt?.let { "${Format.dateTime(it)} (${Format.ago(it, now)})" } ?: "—")
+        s.feedGeneratedAt?.let { InfoRow("Dane serwera z", Format.dateTime(it)) }
+        s.deviceLastRun?.let { InfoRow("Odczyt z telefonu", Format.dateTime(it)) }
+        InfoRow("Automatycznie", "co ${SyncScheduler.INTERVAL_HOURS} h")
+        if (s.warnings.isNotEmpty()) {
+            ExpandHeader(
+                title = "Ostrzeżenia",
+                summary = "${s.warnings.size}",
+                expanded = showWarnings,
+                onToggle = { showWarnings = !showWarnings },
+            )
+            if (showWarnings) s.warnings.forEach { Notice(error = false, text = it) }
+        }
+    }
+}
+
+@Composable
 private fun RulesCard() {
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val t = Rules.THRESHOLDS.getValue(Market.PL)
     SectionCard {
-        Text("Zasady", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "Progi (obie linie, cena w PLN z dostawą): ≤ ${Format.plnWhole(t.good)} dobra, " +
-                "≤ ${Format.plnWhole(t.veryGood)} bardzo dobra, ≤ ${Format.plnWhole(t.excellent)} doskonała oferta.",
-            style = MaterialTheme.typography.bodySmall,
+        ExpandHeader(
+            title = "Zasady i progi",
+            summary = null,
+            expanded = expanded,
+            onToggle = { expanded = !expanded },
+            titleStyle = MaterialTheme.typography.titleMedium,
         )
-        Text(
-            "Uwzględniane są tylko nowe, fabrycznie zapakowane egzemplarze SIM-free, bez umowy, od samego sklepu " +
-                "(nie od sprzedawców marketplace). Cena UK = (cena + standardowa dostawa) × kurs NBP; bez cła i opłat importowych. " +
-                "Ceny starsze niż ${Rules.OFFER_MAX_AGE_HOURS} h nie są pokazywane.",
-            style = MaterialTheme.typography.bodySmall,
-        )
+        if (expanded) {
+            Text(
+                "Progi (obie linie, cena w PLN z dostawą): ≤ ${Format.plnWhole(t.good)} dobra, " +
+                    "≤ ${Format.plnWhole(t.veryGood)} bardzo dobra, ≤ ${Format.plnWhole(t.excellent)} doskonała oferta.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                "Uwzględniane są tylko nowe, fabrycznie zapakowane egzemplarze SIM-free, bez umowy, od samego sklepu " +
+                    "(nie od sprzedawców marketplace). Cena UK = (cena + standardowa dostawa) × kurs NBP; bez cła i opłat importowych. " +
+                    "Ceny starsze niż ${Rules.OFFER_MAX_AGE_HOURS} h nie są pokazywane.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
     }
 }
 
@@ -305,8 +391,39 @@ private fun RulesCard() {
 
 @Composable
 private fun SectionCard(content: @Composable ColumnScope.() -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+    }
+}
+
+@Composable
+private fun ExpandHeader(
+    title: String,
+    summary: String?,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    titleStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.titleSmall,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = titleStyle, modifier = Modifier.weight(1f))
+        summary?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(4.dp))
+        }
+        Icon(
+            if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+            contentDescription = if (expanded) "Zwiń" else "Rozwiń",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -317,10 +434,19 @@ private fun InfoRow(label: String, value: String) {
             label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(0.42f).padding(end = 8.dp),
+            modifier = Modifier.weight(0.34f).padding(end = 8.dp),
         )
-        Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(0.58f))
+        Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(0.66f))
     }
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Text(
+        "$label: $value",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
@@ -372,7 +498,7 @@ private fun OfferRow(o: Offer, pln: Double?, onClick: () -> Unit) {
             Text(
                 listOfNotNull(
                     Format.money(o.price + o.shipping, o.currency).takeIf { o.currency != "PLN" },
-                    o.availabilityText?.takeIf { it.isNotBlank() } ?: o.availability.labelPl,
+                    availabilityLabel(o),
                     "spr. ${Format.dayMonthTime(o.checkedAt)}",
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
@@ -392,8 +518,8 @@ private fun OfferRow(o: Offer, pln: Double?, onClick: () -> Unit) {
 @Composable
 private fun HistoryRow(e: HistoryEntry, older: HistoryEntry?) {
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(Format.dateTime(e.at), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(0.36f))
-        Text(e.shop, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(0.26f))
+        Text(Format.dayMonthTime(e.at), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(0.28f))
+        Text(e.shop, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(0.32f))
         Text(Format.plnWhole(e.pricePln), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(0.22f))
         val delta = older?.let { e.pricePln - it.pricePln }
         Text(
@@ -405,7 +531,7 @@ private fun HistoryRow(e: HistoryEntry, older: HistoryEntry?) {
                 delta > 0 -> trendUpColor()
                 else -> Color.Unspecified
             },
-            modifier = Modifier.weight(0.16f),
+            modifier = Modifier.weight(0.18f),
         )
     }
 }
@@ -418,11 +544,11 @@ private fun SettingsDialog(current: String, currentDeviceFetch: Boolean, onDismi
     val valid = trimmed.startsWith("https://") && trimmed.length > "https://a.b/".length
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Źródło danych") },
+        title = { Text("Ustawienia") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Adres pliku prices.json publikowanego przez serwer agregujący (np. GitHub Pages – patrz README).",
+                    "Adres pliku prices.json publikowanego przez serwer (GitHub Pages).",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
@@ -453,6 +579,16 @@ private fun SettingsDialog(current: String, currentDeviceFetch: Boolean, onDismi
 
 // ------------------------------------------------------------------ pomocnicze
 
+private fun availabilityLabel(o: Offer): String =
+    if (o.availability == Availability.UNKNOWN) o.availabilityText?.takeIf { it.isNotBlank() } ?: o.availability.labelPl
+    else o.availability.labelPl
+
+private fun offersWord(n: Int): String = when {
+    n == 1 -> "oferta"
+    n % 10 in 2..4 && n % 100 !in 12..14 -> "oferty"
+    else -> "ofert"
+}
+
 private fun noOfferReason(market: Market, valid: List<Pair<Offer, Double?>>, fx: FxRate?, now: Long): String = when {
     market == Market.UK && valid.isNotEmpty() && !PriceLogic.isFxUsable(fx, now) ->
         "Brak aktualnego kursu GBP/PLN – cena UK jest ukryta, aby nie pokazywać nieprawdziwej wartości."
@@ -463,13 +599,28 @@ private fun noOfferReason(market: Market, valid: List<Pair<Offer, Double?>>, fx:
             "sprawdzonej w ciągu ostatnich ${Rules.OFFER_MAX_AGE_HOURS} h."
 }
 
+/** Krótka nazwa źródła ceny do wierszy listy. */
+private fun sourceShort(code: String): String = when (code) {
+    DEVICE_METHOD -> "odczyt z telefonu"
+    "structured-data" -> "serwer"
+    "apple-store" -> "serwer (strona Apple)"
+    "amazon-creators-api" -> "Amazon API"
+    "keepa-api" -> "Keepa API"
+    "awin-feed" -> "feed Awin"
+    "merchant-feed" -> "feed sklepu"
+    "" -> "—"
+    else -> code
+}
+
+/** Pełny opis metody do szczegółów źródła. */
 private fun sourceLabel(code: String): String = when (code) {
     "amazon-creators-api" -> "Amazon Creators API (oficjalne)"
     "keepa-api" -> "Keepa API (płatne, oficjalne API Keepa)"
     "awin-feed" -> "feed produktowy Awin (oficjalny, afiliacyjny)"
     "merchant-feed" -> "feed produktowy sklepu (XML/CSV)"
-    "structured-data" -> "dane schema.org ze strony produktu (serwer)"
-    "device-structured-data" -> "strona produktu – odczyt z telefonu"
+    "structured-data" -> "dane schema.org ze strony produktu, odczyt przez serwer"
+    "apple-store" -> "lista wariantów ze strony Apple Store, odczyt przez serwer"
+    DEVICE_METHOD -> "dane schema.org ze strony produktu, odczyt z telefonu"
     "" -> "—"
     else -> code
 }

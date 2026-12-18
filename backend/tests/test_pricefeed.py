@@ -13,7 +13,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
 import aggregator  # noqa: E402
-from pricefeed.adapters import amazon_creators, awin, keepa, merchant_feed, structured_data  # noqa: E402
+from pricefeed.adapters import amazon_creators, apple_store, awin, keepa, merchant_feed, structured_data  # noqa: E402
 from pricefeed.matching import evaluate, normalize_availability, parse_price, product_mismatch  # noqa: E402
 from pricefeed.model import RawOffer, SourceError  # noqa: E402
 from pricefeed.net import Response  # noqa: E402
@@ -167,6 +167,13 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(accepted[0].url, "https://www.amazon.co.uk/dp/B0TESTASIN")
         self.assertEqual(accepted[0].color, "Glacier")
 
+    def test_apple_store_variant_list(self):
+        raw = apple_store.parse_variants(fx("apple_buy.html").decode(), "https://www.apple.com/uk/shop/buy-iphone/iphone-18-pro", "GBP")
+        self.assertEqual(len(raw), 4)
+        accepted = [o for o in (evaluate(r, shop("Apple UK"), PRODUCT, "apple-store", NOW, 48)[0] for r in raw) if o]
+        self.assertEqual(sorted((o.color, o.price) for o in accepted), [("Black", 1299.0), ("Silver", 1299.0)])
+        self.assertTrue(all(o.seller == "Apple UK" and o.seller_verified for o in accepted))
+
     def test_keepa(self):
         raw = keepa.parse_response(json.loads(fx("keepa_product.json")), "www.amazon.co.uk")
         self.assertEqual(raw[0].price, 1249.0)
@@ -186,7 +193,7 @@ class AggregatorTest(unittest.TestCase):
             "https://www.johnlewis.com/": fx("microdata_uk.html"),
             "https://www.currys.co.uk/": 403,                       # blokada botów
             "https://awin.example/feed": gzip.compress(fx("awin_currys.csv")),
-            "https://www.apple.com/": b"<html>bez danych</html>",
+            "https://www.apple.com/": fx("apple_buy.html"),
             "https://www.euro.com.pl/": fx("jsonld_aggregate.html"),
         }
         ctx = self.ctx(routes, env={"AWIN_FEED_URL": "https://awin.example/feed"})
@@ -198,7 +205,7 @@ class AggregatorTest(unittest.TestCase):
         self.assertEqual(by_shop["x-kom"]["status"], "ok")
         self.assertEqual(by_shop["MediaMarkt"]["status"], "no_match")      # tylko marketplace
         self.assertEqual(by_shop["RTV Euro AGD"]["status"], "no_match")    # AggregateOffer
-        self.assertEqual(by_shop["Apple UK"]["status"], "error")
+        self.assertEqual(by_shop["Apple UK"]["status"], "ok")
         self.assertEqual(by_shop["iSpot"]["status"], "disabled")
         self.assertEqual(by_shop["Media Expert"]["status"], "error")       # strona nieosiągalna w teście
         # Currys: feed Awin działa (pierwsza metoda), więc blokada stron nie ma znaczenia
@@ -212,7 +219,7 @@ class AggregatorTest(unittest.TestCase):
         self.assertEqual(offers["Currys"]["checkedAt"], "2026-12-18T05:00:00Z")
         device = {s["name"]: s for s in feed["device"]["shops"]}
         self.assertEqual(device["Currys"]["serverStatus"], "ok")
-        self.assertEqual(device["Apple UK"]["serverStatus"], "error")
+        self.assertNotIn("Apple UK", device)                                     # Apple czyta serwer (apple-store)
         self.assertEqual(device["MediaMarkt"]["sellerMissing"], "assume_shop")   # nadpisanie z metody
         self.assertEqual(device["Media Expert"]["serverStatus"], "error")        # → telefon spróbuje sam
         self.assertEqual(device["Morele"]["sellerMissing"], "reject")            # tylko jawny sprzedawca Morele
