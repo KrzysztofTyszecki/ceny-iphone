@@ -122,6 +122,8 @@ data class AppState(
     val deviceConfigJson: String? = null,
     /** Ostatni odczyt stron sklepów przez telefon. */
     val deviceLastRun: Long? = null,
+    /** Punkty odniesienia powiadomień o promocjach (po jednym na rynek). */
+    val alertBaselines: List<AlertBaseline> = emptyList(),
 )
 
 /** Wynik parsowania feedu z serwera. */

@@ -49,6 +49,9 @@ object Rules {
 
     const val HISTORY_MAX_ENTRIES = 400
 
+    /** Powiadomienie o spadku najniższej ceny – od tylu złotych (poza wejściem w lepszy próg, które powiadamia zawsze). */
+    const val ALERT_MIN_DROP_PLN = 100.0
+
     /** Po tylu ms flaga „odświeżanie" wygasa sama (np. gdy system zabił proces). */
     const val REFRESH_FLAG_TTL_MS = 4 * 60 * 1000L
 

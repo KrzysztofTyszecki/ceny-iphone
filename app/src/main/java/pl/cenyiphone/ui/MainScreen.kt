@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -71,7 +72,12 @@ import pl.cenyiphone.work.SyncScheduler
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(model: UiModel, onRefresh: () -> Unit, onSaveSettings: (String, Boolean) -> Unit) {
+fun MainScreen(
+    model: UiModel,
+    onRefresh: () -> Unit,
+    onSaveSettings: (String, Boolean, Boolean) -> Unit,
+    onTestNotification: () -> Unit,
+) {
     val state = model.state
     val now = model.now
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -129,11 +135,13 @@ fun MainScreen(model: UiModel, onRefresh: () -> Unit, onSaveSettings: (String, B
         SettingsDialog(
             current = model.feedUrl,
             currentDeviceFetch = model.deviceFetch,
+            currentNotifications = model.notifications,
             onDismiss = { showSettings = false },
-            onSave = { url, device ->
-                onSaveSettings(url, device)
+            onSave = { url, device, notify ->
+                onSaveSettings(url, device, notify)
                 showSettings = false
             },
+            onTestNotification = onTestNotification,
         )
     }
 }
@@ -537,9 +545,18 @@ private fun HistoryRow(e: HistoryEntry, older: HistoryEntry?) {
 }
 
 @Composable
-private fun SettingsDialog(current: String, currentDeviceFetch: Boolean, onDismiss: () -> Unit, onSave: (String, Boolean) -> Unit) {
+private fun SettingsDialog(
+    current: String,
+    currentDeviceFetch: Boolean,
+    currentNotifications: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String, Boolean, Boolean) -> Unit,
+    onTestNotification: () -> Unit,
+) {
     var text by rememberSaveable { mutableStateOf(current) }
     var deviceFetch by rememberSaveable { mutableStateOf(currentDeviceFetch) }
+    var notifications by rememberSaveable { mutableStateOf(currentNotifications) }
+    val permitted = notificationsPermitted(LocalContext.current)
     val trimmed = text.trim()
     val valid = trimmed.startsWith("https://") && trimmed.length > "https://a.b/".length
     AlertDialog(
@@ -570,9 +587,32 @@ private fun SettingsDialog(current: String, currentDeviceFetch: Boolean, onDismi
                     }
                     Switch(checked = deviceFetch, onCheckedChange = { deviceFetch = it })
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Powiadomienia o promocjach", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Gdy najniższa cena wejdzie w próg (≤ 6 500 / 6 300 / 6 100 zł) albo spadnie o co najmniej " +
+                                "${Format.plnWhole(Rules.ALERT_MIN_DROP_PLN)}. Dla UK liczy się obniżka w sklepie, nie ruch kursu.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = notifications, onCheckedChange = { notifications = it })
+                }
+                if (notifications && !permitted) {
+                    Text(
+                        "Brak zgody systemu na powiadomienia – po zapisaniu pojawi się pytanie. Jeśli wcześniej odmówiono, " +
+                            "włącz je w Ustawieniach Androida → Aplikacje → Ceny iPhone → Powiadomienia.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (notifications && permitted) {
+                    TextButton(onClick = onTestNotification) { Text("Wyślij testowe powiadomienie") }
+                }
             }
         },
-        confirmButton = { TextButton(enabled = valid, onClick = { onSave(trimmed, deviceFetch) }) { Text("Zapisz i odśwież") } },
+        confirmButton = { TextButton(enabled = valid, onClick = { onSave(trimmed, deviceFetch, notifications) }) { Text("Zapisz i odśwież") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Anuluj") } },
     )
 }

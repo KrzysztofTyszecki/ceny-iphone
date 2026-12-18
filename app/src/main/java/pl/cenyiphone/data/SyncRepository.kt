@@ -7,17 +7,20 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import pl.cenyiphone.core.Alerts
 import pl.cenyiphone.core.AppState
 import pl.cenyiphone.core.DEVICE_METHOD
 import pl.cenyiphone.core.DeviceBatch
 import pl.cenyiphone.core.DeviceConfig
 import pl.cenyiphone.core.FeedFormatException
 import pl.cenyiphone.core.FxFormatException
+import pl.cenyiphone.core.Market
 import pl.cenyiphone.core.ParsedFeed
 import pl.cenyiphone.core.PriceLogic
 import pl.cenyiphone.core.Rules
 import pl.cenyiphone.core.SourceState
 import pl.cenyiphone.widget.WidgetUpdater
+import pl.cenyiphone.work.Notifications
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -71,6 +74,7 @@ object SyncRepository {
                     device = device,
                 )
             }
+            notifyDeals(app, store, next, now)
             when {
                 next.lastError == null -> Outcome.SUCCESS
                 feed.exceptionOrNull() is IOException || fx.exceptionOrNull() is IOException -> Outcome.FAILED_TRANSIENT
@@ -85,6 +89,16 @@ object SyncRepository {
             Outcome.FAILED
         } finally {
             withContext(NonCancellable) { WidgetUpdater.updateAll(app) }
+        }
+    }
+
+    /** Promocje: porównanie z punktem odniesienia, zapis nowego punktu, powiadomienie (jeśli włączone). */
+    private suspend fun notifyDeals(context: Context, store: StateStore, state: AppState, now: Long) {
+        val bests = Market.entries.associateWith { PriceLogic.best(it, state.offers, state.fx, now) }
+        val (alerts, baselines) = Alerts.evaluate(state.alertBaselines, bests, now)
+        if (baselines != state.alertBaselines) store.update { it.copy(alertBaselines = baselines) }
+        if (alerts.isNotEmpty() && store.notificationsNow()) {
+            alerts.forEach { Notifications.showPriceAlert(context, it, state.fx) }
         }
     }
 

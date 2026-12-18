@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Tylko Android 10–11: ręczne odświeżenie z widżetu działa tam jako krótka usługa pierwszoplanowa (WorkManager „expedited"). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Android 13+: powiadomienia o promocjach (użytkownik może odmówić – aplikacja działa dalej). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".App"

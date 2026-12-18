@@ -10,4 +10,6 @@
     <string name="channel_sync">Aktualizacja cen</string>
     <string name="channel_sync_description">Krótkie powiadomienie podczas ręcznego odświeżania (tylko Android 10–11).</string>
     <string name="notification_sync_title">Sprawdzam ceny iPhone 18 Pro Max…</string>
+    <string name="channel_deals">Promocje</string>
+    <string name="channel_deals_description">Spadek najniższej ceny iPhone 18 Pro Max 256 GB lub wejście w próg dobrej oferty.</string>
 </resources>

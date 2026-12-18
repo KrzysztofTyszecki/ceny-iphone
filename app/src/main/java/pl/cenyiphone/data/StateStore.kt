@@ -42,6 +42,25 @@ class StateStore(context: Context) {
 
     suspend fun deviceFetchNow(): Boolean = deviceFetch.first()
 
+    /** Powiadomienia o promocjach (domyślnie włączone; na Androidzie 13+ potrzebna jest też zgoda systemu). */
+    val notifications: Flow<Boolean> = prefs.map { it[KEY_NOTIFY] ?: true }.distinctUntilChanged()
+
+    suspend fun notificationsNow(): Boolean = notifications.first()
+
+    suspend fun setNotifications(enabled: Boolean) {
+        ds.edit { it[KEY_NOTIFY] = enabled }
+    }
+
+    /** Zwraca true tylko za pierwszym razem – żeby o zgodę na powiadomienia pytać automatycznie najwyżej raz. */
+    suspend fun firstNotificationPermissionAsk(): Boolean {
+        var first = false
+        ds.edit { p ->
+            first = p[KEY_NOTIFY_ASKED] != true
+            p[KEY_NOTIFY_ASKED] = true
+        }
+        return first
+    }
+
     suspend fun setDeviceFetch(enabled: Boolean) {
         ds.edit { it[KEY_DEVICE_FETCH] = enabled }
     }
@@ -67,5 +86,7 @@ class StateStore(context: Context) {
         val KEY_STATE = stringPreferencesKey("state_json")
         val KEY_FEED_URL = stringPreferencesKey("feed_url")
         val KEY_DEVICE_FETCH = booleanPreferencesKey("device_fetch")
+        val KEY_NOTIFY = booleanPreferencesKey("notify_deals")
+        val KEY_NOTIFY_ASKED = booleanPreferencesKey("notify_permission_asked")
     }
 }

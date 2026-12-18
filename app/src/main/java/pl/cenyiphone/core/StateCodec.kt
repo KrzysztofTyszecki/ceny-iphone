@@ -62,6 +62,14 @@ object StateCodec {
         put("refreshingSince", s.refreshingSince)
         put("deviceConfigJson", s.deviceConfigJson)
         put("deviceLastRun", s.deviceLastRun)
+        putJsonArray("alertBaselines") {
+            s.alertBaselines.forEach { b ->
+                addJsonObject {
+                    put("market", b.market.code); put("pricePln", b.pricePln); put("sourcePrice", b.sourcePrice)
+                    put("level", b.level.name); put("at", b.at)
+                }
+            }
+        }
     }.toString()
 
     fun decode(text: String?): AppState {
@@ -89,6 +97,13 @@ object StateCodec {
             refreshingSince = root.long("refreshingSince"),
             deviceConfigJson = root.str("deviceConfigJson"),
             deviceLastRun = root.long("deviceLastRun"),
+            alertBaselines = root.arr("alertBaselines").mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                val m = Market.fromCode(o.str("market")) ?: return@mapNotNull null
+                val pln = o.dbl("pricePln") ?: return@mapNotNull null
+                val level = DealLevel.entries.firstOrNull { it.name == o.str("level") } ?: DealLevel.NONE
+                AlertBaseline(m, pln, o.dbl("sourcePrice") ?: pln, level, o.long("at") ?: 0L)
+            },
         )
     }
 

@@ -103,7 +103,7 @@ afiliacyjne i API** – warto o nie wystąpić.
 W repozytorium są dwa automaty GitHub Actions:
 * `build-apk` – kompiluje aplikację na serwerach GitHuba, uruchamia testy i publikuje gotowy plik `.apk` w zakładce
   **Releases**; adres feedu z cenami jest wpisywany do aplikacji automatycznie,
-* `price-feed` – 2× dziennie zbiera ceny i publikuje `prices.json` na GitHub Pages (patrz sekcja 5).
+* `price-feed` – 4× dziennie zbiera ceny i publikuje `prices.json` na GitHub Pages (patrz sekcja 5).
 
 Jednorazowa konfiguracja (ok. 10 min, potrzebny komputer z przeglądarką – tylko do wgrania plików):
 
@@ -198,6 +198,14 @@ adres domowy bywa rzadziej blokowany przez sklepy niż serwery w chmurze.
 | kropka niebieska | trwa odświeżanie |
 | kropka szara | jeszcze nie pobrano danych |
 
+**Powiadomienia o promocjach** (domyślnie włączone, ⚙ → „Powiadomienia o promocjach"; Android 13+ pyta o zgodę):
+* najniższa cena weszła w lepszy próg (≤ 6 500 / 6 300 / 6 100 zł) – zawsze,
+* najniższa cena spadła o co najmniej 100 zł od ostatniego punktu odniesienia; dla UK liczy się obniżka w sklepie
+  (w GBP), a nie sam ruch kursu,
+* po wzroście ceny punkt odniesienia idzie w górę, więc kolejna obniżka znów powiadomi; ta sama cena nie powiadamia dwa razy.
+Powiadomienie ma przycisk „Otwórz ofertę". Logika: `core/Alerts.kt` (testy: `AlertsTest`). Opóźnienie wykrycia: serwer
+sprawdza ceny 4× dziennie, telefon pobiera feed co ~6 h, a strony sklepów blokujących serwer czyta co ~12 h.
+
 Progi są w `app/src/main/java/pl/cenyiphone/core/Rules.kt` (osobno dla UK i PL). Kolory w `res/values*/colors.xml`
 (warianty jasny/ciemny; od Androida 12 tło i tekst neutralny biorą kolory z palety systemu – Material You).
 
@@ -211,7 +219,7 @@ oferty, historię zmian cen, status każdego źródła oraz datę ostatniego spr
 
 * **APK nie zostało zbudowane w środowisku, w którym powstał projekt** (brak Android SDK i dostępu do repozytoriów Maven).
   Logika rdzenia (`core/`: walidacja, scalanie, progi, parsery feedu i kursów, formatowanie, rozmiary widżetu) została
-  skompilowana kompilatorem Kotlina i przechodzi 33 testy jednostkowe; serwer przechodzi 20 testów na danych syntetycznych.
+  skompilowana kompilatorem Kotlina i przechodzi 39 testów jednostkowych; serwer przechodzi 20 testów na danych syntetycznych.
   Warstwa Androida (widżet, WorkManager, DataStore, Compose) była starannie przejrzana, ale pierwszą kompilację zrobi
   workflow `build-apk` na GitHubie (albo Android Studio) – jeśli coś się nie skompiluje, log wskaże dokładne miejsce.
 * **Ceny ze stron sklepów nie były sprawdzone na żywo** z tego samego powodu – pierwszy przebieg w GitHub Actions pokaże w logu,

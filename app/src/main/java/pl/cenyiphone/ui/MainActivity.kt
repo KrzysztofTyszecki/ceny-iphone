@@ -1,13 +1,20 @@
 package pl.cenyiphone.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.delay
@@ -19,31 +26,54 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import pl.cenyiphone.core.AppState
 import pl.cenyiphone.data.StateStore
+import pl.cenyiphone.work.Notifications
 import pl.cenyiphone.work.SyncScheduler
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
 
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Android 13+: przy pierwszym uruchomieniu jednorazowo pytamy o zgodę na powiadomienia o promocjach.
+        lifecycleScope.launch {
+            if (vm.shouldAskForNotificationPermission()) requestNotificationPermission()
+        }
         setContent {
             AppTheme {
                 val model by vm.ui.collectAsStateWithLifecycle()
                 MainScreen(
                     model = model,
                     onRefresh = vm::refresh,
-                    onSaveSettings = vm::saveSettings,
+                    onSaveSettings = { url, device, notify ->
+                        vm.saveSettings(url, device, notify)
+                        if (notify && !notificationsPermitted(this)) requestNotificationPermission()
+                    },
+                    onTestNotification = vm::testNotification,
                 )
             }
         }
     }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 }
+
+/** Android 13+: czy jest zgoda na powiadomienia (niżej – zawsze tak). */
+fun notificationsPermitted(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
 data class UiModel(
     val state: AppState,
     val feedUrl: String,
     val deviceFetch: Boolean,
+    val notifications: Boolean,
     val now: Long,
     val loading: Boolean = false,
 )
@@ -59,9 +89,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    val ui: StateFlow<UiModel> = combine(store.state, store.feedUrl, store.deviceFetch, ticker) { state, url, device, now ->
-        UiModel(state, url, device, now)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiModel(AppState(), "", true, System.currentTimeMillis(), loading = true))
+    val ui: StateFlow<UiModel> = combine(store.state, store.feedUrl, store.deviceFetch, store.notifications, ticker) { state, url, device, notify, now ->
+        UiModel(state, url, device, notify, now)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiModel(AppState(), "", true, true, System.currentTimeMillis(), loading = true))
 
     init {
         // Otwarcie aplikacji odświeża dane, jeśli ostatnia próba była ponad godzinę temu.
@@ -74,11 +104,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh() = SyncScheduler.runNow(getApplication<Application>())
 
-    fun saveSettings(url: String, deviceFetch: Boolean) {
+    fun saveSettings(url: String, deviceFetch: Boolean, notifications: Boolean) {
         viewModelScope.launch {
             store.setFeedUrl(url)
             store.setDeviceFetch(deviceFetch)
+            store.setNotifications(notifications)
             SyncScheduler.runNow(getApplication<Application>())
         }
+    }
+
+    fun testNotification() = Notifications.showTest(getApplication<Application>())
+
+    suspend fun shouldAskForNotificationPermission(): Boolean {
+        val app = getApplication<Application>()
+        if (notificationsPermitted(app) || !store.notificationsNow()) return false
+        return store.firstNotificationPermissionAsk()
     }
 }

@@ -1,9 +1,18 @@
 package pl.cenyiphone.work
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -17,7 +26,13 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import pl.cenyiphone.R
+import pl.cenyiphone.core.AlertReason
+import pl.cenyiphone.core.Format
+import pl.cenyiphone.core.FxRate
+import pl.cenyiphone.core.Market
+import pl.cenyiphone.core.PriceAlert
 import pl.cenyiphone.data.SyncRepository
+import pl.cenyiphone.ui.MainActivity
 import java.util.concurrent.TimeUnit
 
 /** Worker aktualizacji cen – uruchamiany okresowo i ręcznie (widżet / aplikacja). */
@@ -65,17 +80,96 @@ object SyncScheduler {
 
 object Notifications {
     private const val CHANNEL_SYNC = "sync"
+    private const val CHANNEL_DEALS = "deals"
     private const val ID_SYNC = 4201
+    private const val ID_DEAL_BASE = 5100
+    private const val ID_TEST = 5199
 
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CHANNEL_SYNC) != null) return
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_SYNC, context.getString(R.string.channel_sync), NotificationManager.IMPORTANCE_MIN).apply {
-                description = context.getString(R.string.channel_sync_description)
-                setShowBadge(false)
-            }
+        if (nm.getNotificationChannel(CHANNEL_SYNC) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_SYNC, context.getString(R.string.channel_sync), NotificationManager.IMPORTANCE_MIN).apply {
+                    description = context.getString(R.string.channel_sync_description)
+                    setShowBadge(false)
+                }
+            )
+        }
+        if (nm.getNotificationChannel(CHANNEL_DEALS) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_DEALS, context.getString(R.string.channel_deals), NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = context.getString(R.string.channel_deals_description)
+                }
+            )
+        }
+    }
+
+    /** Czy system pozwala pokazać powiadomienie (Android 13+: zgoda POST_NOTIFICATIONS). */
+    fun canNotify(context: Context): Boolean {
+        val permitted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        return permitted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    fun showPriceAlert(context: Context, alert: PriceAlert, fx: FxRate?) {
+        val best = alert.best
+        val o = best.offer
+        val m = o.market
+        val title = when (alert.reason) {
+            AlertReason.DROP -> "${m.flag} ${m.shortLabel}: cena spadła o ${Format.plnWhole((alert.previousPln ?: best.pricePln) - best.pricePln)} – ${Format.plnWhole(best.pricePln)}"
+            AlertReason.DEAL, AlertReason.LEVEL_UP -> "${m.flag} ${m.shortLabel}: ${best.level.labelPl} – ${Format.plnWhole(best.pricePln)}"
+        }
+        val text = listOfNotNull(
+            o.shop,
+            o.color,
+            Format.money(o.price + o.shipping, o.currency) + if (m == Market.UK && fx != null) " (kurs ${Format.rate(fx.gbpPln)})" else "",
+        ).joinToString(" · ")
+        val big = text + (alert.previousPln?.let { "\nWcześniej najniżej: ${Format.plnWhole(it)}" } ?: "")
+        post(context, ID_DEAL_BASE + m.ordinal, title, text, big, o.url)
+    }
+
+    fun showTest(context: Context) {
+        ensureChannel(context)
+        post(
+            context, ID_TEST,
+            "Test: 🇵🇱 PL: dobra oferta – 6 499 zł",
+            "Tak będzie wyglądać powiadomienie o promocji.",
+            "Tak będzie wyglądać powiadomienie o promocji. To tylko test – cena jest przykładowa.",
+            null,
         )
+    }
+
+    @SuppressLint("MissingPermission") // sprawdzane w canNotify()
+    private fun post(context: Context, id: Int, title: String, text: String, bigText: String, url: String?) {
+        if (!canNotify(context)) return
+        ensureChannel(context)
+        val open = PendingIntent.getActivity(
+            context, id,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = NotificationCompat.Builder(context, CHANNEL_DEALS)
+            .setSmallIcon(R.drawable.ic_stat_deal)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+        if (url != null) {
+            val shop = PendingIntent.getActivity(
+                context, id + 1000,
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(0, "Otwórz ofertę", shop)
+        }
+        try {
+            NotificationManagerCompat.from(context).notify(id, builder.build())
+        } catch (e: SecurityException) {
+            // zgoda cofnięta w międzyczasie – pomijamy
+        }
     }
 
     fun syncForegroundInfo(context: Context): ForegroundInfo {
