@@ -206,7 +206,7 @@ class AggregatorTest(unittest.TestCase):
         self.assertEqual(by_shop["MediaMarkt"]["status"], "no_match")      # tylko marketplace
         self.assertEqual(by_shop["RTV Euro AGD"]["status"], "no_match")    # AggregateOffer
         self.assertEqual(by_shop["Apple UK"]["status"], "ok")
-        self.assertEqual(by_shop["iSpot"]["status"], "disabled")
+        self.assertEqual(by_shop["iSpot"]["status"], "error")              # strona nieosiągalna w teście
         self.assertEqual(by_shop["Media Expert"]["status"], "error")       # strona nieosiągalna w teście
         # Currys: feed Awin działa (pierwsza metoda), więc blokada stron nie ma znaczenia
         self.assertEqual(by_shop["Currys"]["status"], "ok")
@@ -223,7 +223,7 @@ class AggregatorTest(unittest.TestCase):
         self.assertEqual(device["MediaMarkt"]["sellerMissing"], "assume_shop")   # nadpisanie z metody
         self.assertEqual(device["Media Expert"]["serverStatus"], "error")        # → telefon spróbuje sam
         self.assertEqual(device["Morele"]["sellerMissing"], "reject")            # tylko jawny sprzedawca Morele
-        self.assertNotIn("iSpot", device)                                         # wyłączony
+        self.assertEqual(device["iSpot"]["serverStatus"], "error")
         self.assertEqual(feed["device"]["product"]["storageGb"], 256)
         for o in feed["offers"]:
             for key in ("market", "shop", "seller", "sellerVerified", "price", "currency", "shipping", "availability",

@@ -248,13 +248,16 @@ default_shipping = 0.0
 [[shops]]
 name = "iSpot"
 market = "PL"
-# Autoryzowany sprzedawca Apple (Apple Premium Partner). Wyłączony, dopóki nie dodasz adresów.
-enabled = false
-seller_allow = ["iSpot", "iSpot.pl"]
+# Autoryzowany sprzedawca Apple (Apple Premium Partner), bez marketplace.
+seller_allow = ["iSpot", "iSpot.pl", "ispot.pl"]
 seller_missing = "assume_shop"
 sim_free_by_default = true
 default_shipping = 0.0
 
   [[shops.methods]]
   type = "structured-data"
-  urls = []
+  urls = [
+    "https://ispot.pl/apple-iphone-18-pro-max-256gb-black",
+    "https://ispot.pl/apple-iphone-18-pro-max-256gb-silver",
+    "https://ispot.pl/apple-iphone-18-pro-max-256gb-burgundy",
+  ]
