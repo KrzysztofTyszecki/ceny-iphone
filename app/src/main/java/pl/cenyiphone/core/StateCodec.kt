@@ -60,6 +60,8 @@ object StateCodec {
         put("lastError", s.lastError)
         putJsonArray("warnings") { s.warnings.forEach { add(JsonPrimitive(it)) } }
         put("refreshingSince", s.refreshingSince)
+        put("deviceConfigJson", s.deviceConfigJson)
+        put("deviceLastRun", s.deviceLastRun)
     }.toString()
 
     fun decode(text: String?): AppState {
@@ -85,6 +87,8 @@ object StateCodec {
             lastError = root.str("lastError"),
             warnings = root.arr("warnings").mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
             refreshingSince = root.long("refreshingSince"),
+            deviceConfigJson = root.str("deviceConfigJson"),
+            deviceLastRun = root.long("deviceLastRun"),
         )
     }
 

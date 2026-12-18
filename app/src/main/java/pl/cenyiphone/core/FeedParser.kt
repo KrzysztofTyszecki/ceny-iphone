@@ -47,7 +47,8 @@ object FeedParser {
         val sources = (root["sources"] as? JsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
             (el as? JsonObject)?.let { runCatching { parseSource(it) }.getOrNull() }
         }
-        return ParsedFeed(schema, product, generatedAt, offers, sources, skipped)
+        val device = (root["device"] as? JsonObject)?.toString()
+        return ParsedFeed(schema, product, generatedAt, offers, sources, skipped, device)
     }
 
     private fun parseOffer(o: JsonObject): Offer {

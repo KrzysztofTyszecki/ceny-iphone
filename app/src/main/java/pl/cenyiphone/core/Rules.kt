@@ -50,7 +50,11 @@ object Rules {
     const val HISTORY_MAX_ENTRIES = 400
 
     /** Po tylu ms flaga „odświeżanie" wygasa sama (np. gdy system zabił proces). */
-    const val REFRESH_FLAG_TTL_MS = 2 * 60 * 1000L
+    const val REFRESH_FLAG_TTL_MS = 4 * 60 * 1000L
+
+    /** Odczyt stron sklepów przez telefon: automatycznie najwyżej co tyle godzin, ręcznie – co tyle minut. */
+    const val DEVICE_AUTO_INTERVAL_HOURS = 11L
+    const val DEVICE_MANUAL_INTERVAL_MINUTES = 30L
 
     /**
      * Zakresy sensowności – odrzucają akcesoria, raty miesięczne, ceny z umową

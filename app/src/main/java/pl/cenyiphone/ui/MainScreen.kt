@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -65,7 +66,7 @@ import pl.cenyiphone.work.SyncScheduler
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(model: UiModel, onRefresh: () -> Unit, onSaveFeedUrl: (String) -> Unit) {
+fun MainScreen(model: UiModel, onRefresh: () -> Unit, onSaveSettings: (String, Boolean) -> Unit) {
     val state = model.state
     val now = model.now
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -119,9 +120,10 @@ fun MainScreen(model: UiModel, onRefresh: () -> Unit, onSaveFeedUrl: (String) ->
     if (showSettings) {
         SettingsDialog(
             current = model.feedUrl,
+            currentDeviceFetch = model.deviceFetch,
             onDismiss = { showSettings = false },
-            onSave = {
-                onSaveFeedUrl(it)
+            onSave = { url, device ->
+                onSaveSettings(url, device)
                 showSettings = false
             },
         )
@@ -409,8 +411,9 @@ private fun HistoryRow(e: HistoryEntry, older: HistoryEntry?) {
 }
 
 @Composable
-private fun SettingsDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+private fun SettingsDialog(current: String, currentDeviceFetch: Boolean, onDismiss: () -> Unit, onSave: (String, Boolean) -> Unit) {
     var text by rememberSaveable { mutableStateOf(current) }
+    var deviceFetch by rememberSaveable { mutableStateOf(currentDeviceFetch) }
     val trimmed = text.trim()
     val valid = trimmed.startsWith("https://") && trimmed.length > "https://a.b/".length
     AlertDialog(
@@ -430,9 +433,20 @@ private fun SettingsDialog(current: String, onDismiss: () -> Unit, onSave: (Stri
                     isError = text.isNotBlank() && !valid,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Odczyt cen z telefonu", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Gdy sklep blokuje serwer, telefon sam odczyta stronę produktu (ok. 2× dziennie, kilkaset KB na stronę).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = deviceFetch, onCheckedChange = { deviceFetch = it })
+                }
             }
         },
-        confirmButton = { TextButton(enabled = valid, onClick = { onSave(trimmed) }) { Text("Zapisz i odśwież") } },
+        confirmButton = { TextButton(enabled = valid, onClick = { onSave(trimmed, deviceFetch) }) { Text("Zapisz i odśwież") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Anuluj") } },
     )
 }
@@ -454,7 +468,8 @@ private fun sourceLabel(code: String): String = when (code) {
     "keepa-api" -> "Keepa API (płatne, oficjalne API Keepa)"
     "awin-feed" -> "feed produktowy Awin (oficjalny, afiliacyjny)"
     "merchant-feed" -> "feed produktowy sklepu (XML/CSV)"
-    "structured-data" -> "dane schema.org ze strony produktu"
+    "structured-data" -> "dane schema.org ze strony produktu (serwer)"
+    "device-structured-data" -> "strona produktu – odczyt z telefonu"
     "" -> "—"
     else -> code
 }

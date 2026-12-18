@@ -210,6 +210,13 @@ class AggregatorTest(unittest.TestCase):
         self.assertEqual(offers["x-kom"]["price"], 6599.0)
         self.assertTrue(offers["x-kom"]["sellerVerified"])
         self.assertEqual(offers["Currys"]["checkedAt"], "2026-12-18T05:00:00Z")
+        device = {s["name"]: s for s in feed["device"]["shops"]}
+        self.assertEqual(device["Currys"]["serverStatus"], "ok")
+        self.assertEqual(device["Apple UK"]["serverStatus"], "error")
+        self.assertEqual(device["MediaMarkt"]["sellerMissing"], "assume_shop")   # nadpisanie z metody
+        self.assertNotIn("Media Expert", device)                                  # brak adresów
+        self.assertNotIn("iSpot", device)                                         # wyłączony
+        self.assertEqual(feed["device"]["product"]["storageGb"], 256)
         for o in feed["offers"]:
             for key in ("market", "shop", "seller", "sellerVerified", "price", "currency", "shipping", "availability",
                         "condition", "simFree", "contract", "url", "checkedAt", "source"):

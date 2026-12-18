@@ -7,9 +7,16 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import pl.cenyiphone.core.AppState
+import pl.cenyiphone.core.DEVICE_METHOD
+import pl.cenyiphone.core.DeviceBatch
+import pl.cenyiphone.core.DeviceConfig
 import pl.cenyiphone.core.FeedFormatException
 import pl.cenyiphone.core.FxFormatException
+import pl.cenyiphone.core.ParsedFeed
 import pl.cenyiphone.core.PriceLogic
+import pl.cenyiphone.core.Rules
+import pl.cenyiphone.core.SourceState
 import pl.cenyiphone.widget.WidgetUpdater
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -23,7 +30,8 @@ object SyncRepository {
 
     private val mutex = Mutex()
 
-    suspend fun sync(context: Context): Outcome = mutex.withLock {
+    /** @param manual odświeżenie zlecone przez użytkownika (widżet / aplikacja) – krótszy limit odczytu stron przez telefon. */
+    suspend fun sync(context: Context, manual: Boolean = false): Outcome = mutex.withLock {
         val app = context.applicationContext
         val store = StateStore(app)
         val startedAt = System.currentTimeMillis()
@@ -48,6 +56,9 @@ object SyncRepository {
                 feed.await() to fx.await()
             }
 
+            // Sklepy, których serwer nie mógł odczytać (blokada), telefon próbuje odczytać sam.
+            val device = if (store.deviceFetchNow()) runDevice(store.read(), feed.getOrNull(), manual) else null
+
             val now = System.currentTimeMillis()
             val next = store.update { prev ->
                 PriceLogic.applySync(
@@ -57,6 +68,7 @@ object SyncRepository {
                     fx = fx.getOrNull(),
                     fxError = fx.exceptionOrNull()?.let(::describe),
                     now = now,
+                    device = device,
                 )
             }
             when {
@@ -75,6 +87,24 @@ object SyncRepository {
             withContext(NonCancellable) { WidgetUpdater.updateAll(app) }
         }
     }
+
+    private suspend fun runDevice(prev: AppState, feed: ParsedFeed?, manual: Boolean): DeviceBatch? {
+        val config = DeviceConfig.parse(feed?.deviceJson ?: prev.deviceConfigJson) ?: return null
+        val now = System.currentTimeMillis()
+        val minInterval = if (manual) Rules.DEVICE_MANUAL_INTERVAL_MINUTES * 60_000L else Rules.DEVICE_AUTO_INTERVAL_HOURS * Rules.HOUR_MS
+        val last = prev.deviceLastRun
+        if (last != null && now - last in 0 until minInterval) return null
+        val statuses = feed?.sources ?: prev.sources
+        val shops = config.shops.filter { shop ->
+            val server = statuses.firstOrNull { it.shopKey == shop.shopKey && it.method != DEVICE_METHOD }?.state ?: shop.serverStatus
+            server == null || server == SourceState.ERROR
+        }
+        if (shops.isEmpty()) return null
+        return DeviceFetcher.run(config.product, shops, deadline = now + DEVICE_BUDGET_MS)
+    }
+
+    /** Odczyt stron przez telefon nie może przeciągać odświeżania (praca „expedited" ma ograniczony czas). */
+    private const val DEVICE_BUDGET_MS = 100_000L
 
     fun describe(e: Throwable): String = when (e) {
         is HttpException -> when (e.code) {

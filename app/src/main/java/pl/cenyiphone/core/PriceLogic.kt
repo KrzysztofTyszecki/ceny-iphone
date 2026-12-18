@@ -155,6 +155,7 @@ object PriceLogic {
         fx: FxRate?,
         fxError: String?,
         now: Long,
+        device: DeviceBatch? = null,
     ): AppState {
         val newFx = fx ?: prev.fx
         val fxOk = isFxUsable(newFx, now)
@@ -171,17 +172,20 @@ object PriceLogic {
         }
 
         val feedUsable = feedProblem == null
-        val offers = if (feedUsable) mergeOffers(prev.offers, feed!!, now)
+        var offers = if (feedUsable) mergeOffers(prev.offers, feed!!, now)
         else prev.offers.filter { now - it.checkedAt <= Rules.OFFER_MAX_AGE_HOURS * Rules.HOUR_MS }
+        val serverSources = if (feedUsable) feed!!.sources else prev.sources
+        val sources = mergeDeviceSources(serverSources, prev.sources, device, now)
+        if (device != null) {
+            offers = mergeOffers(offers, ParsedFeed(Rules.FEED_SCHEMA, Rules.PRODUCT_ID, device.ranAt, device.offers, device.sources, emptyList()), now)
+        }
 
         val warnings = mutableListOf<String>()
         if (fx == null && fxError != null && fxOk) warnings += "Kurs GBP/PLN: $fxError – użyto ostatniego poprawnego kursu."
-        if (feedUsable) {
-            feed!!.sources.filter { it.state == SourceState.ERROR }.forEach {
-                warnings += "${it.market.code} · ${it.shop}: ${it.message ?: "błąd źródła"} (zachowano ostatnią poprawną cenę, jeśli jest aktualna)"
-            }
-            if (feed.skipped.isNotEmpty()) warnings += "Pominięto ${feed.skipped.size} ofert(y) o błędnym formacie."
+        sources.filter { it.state == SourceState.ERROR }.forEach {
+            warnings += "${it.market.code} · ${it.shop}: ${it.message ?: "błąd źródła"} (zachowano ostatnią poprawną cenę, jeśli jest aktualna)"
         }
+        if (feedUsable && feed!!.skipped.isNotEmpty()) warnings += "Pominięto ${feed.skipped.size} ofert(y) o błędnym formacie."
 
         val error: String? = when {
             !feedUsable -> feedProblem
@@ -194,7 +198,7 @@ object PriceLogic {
 
         return prev.copy(
             offers = offers,
-            sources = if (feedUsable) feed!!.sources else prev.sources,
+            sources = sources,
             fx = newFx,
             history = history,
             feedGeneratedAt = if (feedUsable) feed!!.generatedAt else prev.feedGeneratedAt,
@@ -203,6 +207,31 @@ object PriceLogic {
             lastError = error,
             warnings = warnings,
             refreshingSince = null,
+            deviceConfigJson = (if (feedUsable) feed!!.deviceJson else null) ?: prev.deviceConfigJson,
+            deviceLastRun = device?.ranAt ?: prev.deviceLastRun,
         )
+    }
+
+    /**
+     * Statusy źródeł po odczycie przez telefon: wynik telefonu zastępuje błąd serwera dla tego sklepu.
+     * Gdy telefon w tym przebiegu nie czytał stron (limit częstotliwości), zostaje jego ostatni udany status.
+     */
+    fun mergeDeviceSources(server: List<SourceStatus>, previous: List<SourceStatus>, device: DeviceBatch?, now: Long): List<SourceStatus> {
+        if (device == null) {
+            val maxAge = Rules.OFFER_MAX_AGE_HOURS * Rules.HOUR_MS
+            return server.map { s ->
+                if (s.state != SourceState.ERROR) s
+                else previous.firstOrNull {
+                    it.shopKey == s.shopKey && it.method == DEVICE_METHOD && it.state != SourceState.ERROR &&
+                        it.checkedAt != null && now - it.checkedAt <= maxAge
+                } ?: s
+            }
+        }
+        val byKey = device.sources.associateBy { it.shopKey }
+        val merged = server.map { s ->
+            val d = byKey[s.shopKey] ?: return@map s
+            if (d.state == SourceState.ERROR) d.copy(message = "serwer: ${s.message ?: "błąd"}; telefon: ${d.message ?: "błąd"}") else d
+        }
+        return merged + device.sources.filter { d -> server.none { it.shopKey == d.shopKey } }
     }
 }

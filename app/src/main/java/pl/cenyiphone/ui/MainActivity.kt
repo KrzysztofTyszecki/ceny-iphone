@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     model = model,
                     onRefresh = vm::refresh,
-                    onSaveFeedUrl = vm::saveFeedUrl,
+                    onSaveSettings = vm::saveSettings,
                 )
             }
         }
@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
 data class UiModel(
     val state: AppState,
     val feedUrl: String,
+    val deviceFetch: Boolean,
     val now: Long,
     val loading: Boolean = false,
 )
@@ -58,9 +59,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    val ui: StateFlow<UiModel> = combine(store.state, store.feedUrl, ticker) { state, url, now ->
-        UiModel(state, url, now)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiModel(AppState(), "", System.currentTimeMillis(), loading = true))
+    val ui: StateFlow<UiModel> = combine(store.state, store.feedUrl, store.deviceFetch, ticker) { state, url, device, now ->
+        UiModel(state, url, device, now)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiModel(AppState(), "", true, System.currentTimeMillis(), loading = true))
 
     init {
         // Otwarcie aplikacji odświeża dane, jeśli ostatnia próba była ponad godzinę temu.
@@ -73,9 +74,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh() = SyncScheduler.runNow(getApplication<Application>())
 
-    fun saveFeedUrl(url: String) {
+    fun saveSettings(url: String, deviceFetch: Boolean) {
         viewModelScope.launch {
             store.setFeedUrl(url)
+            store.setDeviceFetch(deviceFetch)
             SyncScheduler.runNow(getApplication<Application>())
         }
     }

@@ -118,6 +118,10 @@ data class AppState(
     val warnings: List<String> = emptyList(),
     /** Ustawiane na czas odświeżania; przeterminowuje się samo, gdyby proces zginął. */
     val refreshingSince: Long? = null,
+    /** Ostatnia lista sklepów do odczytu przez telefon (z feedu) – działa także, gdy serwer chwilowo milczy. */
+    val deviceConfigJson: String? = null,
+    /** Ostatni odczyt stron sklepów przez telefon. */
+    val deviceLastRun: Long? = null,
 )
 
 /** Wynik parsowania feedu z serwera. */
@@ -129,6 +133,8 @@ data class ParsedFeed(
     val sources: List<SourceStatus>,
     /** Oferty pominięte z powodu błędnego formatu – do diagnostyki. */
     val skipped: List<String>,
+    /** Sekcja "device" (surowy JSON): sklepy, których strony może odczytać telefon – patrz [DeviceConfig]. */
+    val deviceJson: String? = null,
 )
 
 enum class DealLevel(val labelPl: String) {

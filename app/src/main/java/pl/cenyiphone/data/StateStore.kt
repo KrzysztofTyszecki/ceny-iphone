@@ -3,6 +3,7 @@ package pl.cenyiphone.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -34,7 +35,16 @@ class StateStore(context: Context) {
 
     val feedUrl: Flow<String> = prefs.map { (it[KEY_FEED_URL] ?: BuildConfig.DEFAULT_FEED_URL).trim() }.distinctUntilChanged()
 
+    /** Czy telefon ma sam odczytywać strony sklepów blokujących serwer (domyślnie tak). */
+    val deviceFetch: Flow<Boolean> = prefs.map { it[KEY_DEVICE_FETCH] ?: true }.distinctUntilChanged()
+
     suspend fun read(): AppState = state.first()
+
+    suspend fun deviceFetchNow(): Boolean = deviceFetch.first()
+
+    suspend fun setDeviceFetch(enabled: Boolean) {
+        ds.edit { it[KEY_DEVICE_FETCH] = enabled }
+    }
 
     suspend fun feedUrlNow(): String = feedUrl.first()
 
@@ -56,5 +66,6 @@ class StateStore(context: Context) {
     private companion object {
         val KEY_STATE = stringPreferencesKey("state_json")
         val KEY_FEED_URL = stringPreferencesKey("feed_url")
+        val KEY_DEVICE_FETCH = booleanPreferencesKey("device_fetch")
     }
 }

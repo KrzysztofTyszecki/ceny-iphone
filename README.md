@@ -79,6 +79,14 @@ Kurs walut telefon pobiera sam, bezpośrednio z oficjalnego API NBP (tabela A, k
 | **iSpot** (autoryzowany sprzedawca) | Nie | jw.; wyłączony domyślnie | wyłączony |
 | **Kurs GBP/PLN** | **Tak** – NBP API (`api.nbp.pl`), zapasowo EBC (`data-api.ecb.europa.eu`) | pobierany bezpośrednio przez telefon | działa od razu |
 
+**Odczyt z telefonu.** Część sklepów (np. Currys, x-kom, RTV Euro AGD) blokuje ruch z serwerów GitHuba. Dla każdego sklepu,
+którego serwer nie mógł odczytać (status „błąd"), aplikacja sama pobiera jego strony produktów przez sieć telefonu –
+najwyżej co ~12 h automatycznie (po ręcznym odświeżeniu co 30 min), z robots.txt, uczciwym User-Agentem i 3-sekundowymi
+przerwami; strony są kompresowane, więc to zwykle kilkaset KB na stronę. Lista sklepów i adresów przychodzi z serwera
+(sekcja `device` w `prices.json`, budowana z `config.toml`), więc dodanie adresu nie wymaga nowego APK. Te same reguły
+(nowy, SIM-free, bez umowy, sprzedawca = sklep) sprawdza kod `core/Matching.kt`. Funkcję można wyłączyć w ⚙.
+W zestawieniu takie ceny mają źródło „strona produktu – odczyt z telefonu".
+
 \* `structured-data` = dane schema.org (JSON-LD / microdata), które sklepy publikują na stronach produktów dla wyszukiwarek.
 To **nie jest** oficjalne API. Adapter respektuje `robots.txt` (18.12.2026 sprawdziłem: robots.txt Currys, John Lewis,
 x-kom, MediaMarkt i RTV Euro AGD nie blokują tych stron produktów), przedstawia się uczciwym User-Agentem i pobiera każdą
@@ -200,7 +208,7 @@ oferty, historię zmian cen, status każdego źródła oraz datę ostatniego spr
 
 * **APK nie zostało zbudowane w środowisku, w którym powstał projekt** (brak Android SDK i dostępu do repozytoriów Maven).
   Logika rdzenia (`core/`: walidacja, scalanie, progi, parsery feedu i kursów, formatowanie, rozmiary widżetu) została
-  skompilowana kompilatorem Kotlina i przechodzi 23 testy jednostkowe; serwer przechodzi 19 testów na danych syntetycznych.
+  skompilowana kompilatorem Kotlina i przechodzi 32 testy jednostkowe; serwer przechodzi 19 testów na danych syntetycznych.
   Warstwa Androida (widżet, WorkManager, DataStore, Compose) była starannie przejrzana, ale pierwszą kompilację zrobi
   workflow `build-apk` na GitHubie (albo Android Studio) – jeśli coś się nie skompiluje, log wskaże dokładne miejsce.
 * **Ceny ze stron sklepów nie były sprawdzone na żywo** z tego samego powodu – pierwszy przebieg w GitHub Actions pokaże w logu,
@@ -209,6 +217,8 @@ oferty, historię zmian cen, status każdego źródła oraz datę ostatniego spr
   konta Associates spełniającego warunki Amazon; Keepa jest płatne.
 * **Feedy afiliacyjne** wymagają akceptacji przez sklep/sieć i bywają aktualizowane raz dziennie – cena może się różnić
   od bieżącej o kilka godzin.
+* **Odczyt z telefonu też może zostać zablokowany** (sklep może odrzucać każdy automat, niezależnie od sieci). Wtedy w
+  zestawieniu źródło ma status „serwer: …; telefon: …" i aplikacja zachowuje ostatnią poprawną cenę maks. 72 h.
 * **GitHub wyłącza harmonogram** workflow w repozytorium publicznym po 60 dniach bez żadnej aktywności (przyjdzie e-mail;
   wystarczy kliknąć „Enable workflow" albo zrobić dowolny commit). Wtedy aplikacja po 72 h przestanie pokazywać ceny i zgłosi,
   że serwer nie aktualizuje danych.

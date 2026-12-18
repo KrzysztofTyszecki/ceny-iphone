@@ -142,6 +142,46 @@ def build_feed(cfg: dict, ctx: Context) -> dict:
         "generatedAt": iso(ctx.now),
         "offers": [o.to_json() for r in results for o in r.offers],
         "sources": [r.to_json() for r in results],
+        "device": device_section(cfg, results),
+    }
+
+
+def device_section(cfg: dict, results: list[SourceResult]) -> dict:
+    """Sklepy ze stronami produktów (structured-data), które telefon może odczytać sam,
+    gdy serwer jest blokowany. Telefon czyta tylko te ze statusem serwera „error"."""
+    product = cfg["product"]
+    status = {(r.market, r.shop): r.status for r in results}
+    shops = []
+    for shop in cfg.get("shops", []):
+        if not shop.get("enabled", True):
+            continue
+        for method in shop["methods"]:
+            if method.get("type") != "structured-data" or not method.get("enabled", True):
+                continue
+            urls = [u for u in method.get("urls", []) if isinstance(u, str) and u.startswith("https://")]
+            if not urls:
+                continue
+            eff = shop | {k: method[k] for k in METHOD_OVERRIDES if k in method}
+            shops.append({
+                "name": shop["name"],
+                "market": shop["market"],
+                "urls": urls,
+                "sellerAllow": eff.get("seller_allow", [shop["name"]]),
+                "sellerMissing": eff.get("seller_missing", "reject"),
+                "simFreeByDefault": bool(eff.get("sim_free_by_default", False)),
+                "defaultShipping": float(eff.get("default_shipping", 0.0)),
+                "assumeNewIfMissing": bool(eff.get("assume_new_if_missing", True)),
+                "serverStatus": status.get((shop["market"], shop["name"])),
+            })
+            break
+    return {
+        "product": {
+            "requireAll": product["require_all"],
+            "storageGb": product["storage_gb"],
+            "colors": product.get("colors", {}),
+            "gtins": product.get("gtins", []),
+        },
+        "shops": shops,
     }
 
 

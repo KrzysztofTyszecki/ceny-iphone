@@ -15,6 +15,7 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import pl.cenyiphone.R
 import pl.cenyiphone.data.SyncRepository
 import java.util.concurrent.TimeUnit
@@ -22,11 +23,15 @@ import java.util.concurrent.TimeUnit
 /** Worker aktualizacji cen – uruchamiany okresowo i ręcznie (widżet / aplikacja). */
 class PriceSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
-    override suspend fun doWork(): Result = when (SyncRepository.sync(applicationContext)) {
+    override suspend fun doWork(): Result = when (SyncRepository.sync(applicationContext, inputData.getBoolean(KEY_MANUAL, false))) {
         SyncRepository.Outcome.SUCCESS,
         SyncRepository.Outcome.NOT_CONFIGURED,
         SyncRepository.Outcome.FAILED -> Result.success() // błąd jest zapisany w stanie i widoczny w aplikacji
         SyncRepository.Outcome.FAILED_TRANSIENT -> if (runAttemptCount < 2) Result.retry() else Result.success()
+    }
+
+    companion object {
+        const val KEY_MANUAL = "manual"
     }
 
     /** Wymagane dla pracy „expedited" na Androidzie 10–11 (na 12+ nie jest wywoływane). */
@@ -52,6 +57,7 @@ object SyncScheduler {
     fun runNow(context: Context) {
         val request = OneTimeWorkRequestBuilder<PriceSyncWorker>()
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .setInputData(workDataOf(PriceSyncWorker.KEY_MANUAL to true))
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
     }
