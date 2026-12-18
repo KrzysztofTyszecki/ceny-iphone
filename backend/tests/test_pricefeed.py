@@ -232,6 +232,20 @@ class AggregatorTest(unittest.TestCase):
         self.assertEqual(src["status"], "no_match")
         self.assertIn("brak informacji o sprzedawcy", src["message"])
 
+    def test_same_offers_on_several_pages_are_deduplicated(self):
+        page = b"""<script type="application/ld+json">[
+          {"@type":"Product","name":"Apple iPhone 18 Pro Max 256 GB Czarny","offers":{"@type":"Offer","price":"6799","priceCurrency":"PLN","availability":"InStock"}},
+          {"@type":"Product","name":"Apple iPhone 18 Pro Max 256 GB Srebrny","offers":{"@type":"Offer","price":"6799","priceCurrency":"PLN","availability":"InStock"}}]</script>"""
+        cfg = {"product": PRODUCT, "shops": [{"name": "MediaMarkt", "market": "PL", "seller_allow": ["MediaMarkt"],
+               "sim_free_by_default": True, "methods": [{"type": "structured-data", "seller_missing": "assume_shop", "urls": [
+                   "https://mediamarkt.pl/p/_apple-iphone-18-pro-max-256-gb-czarny-1.html",
+                   "https://mediamarkt.pl/p/_apple-iphone-18-pro-max-256-gb-srebrny-2.html"]}]}]}
+        feed = aggregator.build_feed(cfg, self.ctx({"https://mediamarkt.pl/": page}))
+        self.assertEqual(len(feed["offers"]), 2)
+        by_color = {o["color"]: o["url"] for o in feed["offers"]}
+        self.assertIn("srebrny", by_color["Silver"])
+        self.assertIn("czarny", by_color["Black"])
+
     def test_robots_disallow_reported(self):
         cfg = {"product": PRODUCT, "shops": [{"name": "Test", "market": "PL", "methods": [
             {"type": "structured-data", "urls": ["https://a.pl/forbidden/256gb"]}]}]}

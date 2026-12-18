@@ -87,8 +87,8 @@ class Http:
         self._last_hit[host] = time.monotonic()
 
     def robots_check(self, url: str) -> str | None:
-        """None = wolno pobrać; inaczej powód. RFC 9309: 4xx (poza 401/403) = brak ograniczeń,
-        401/403/5xx/błąd sieci = nie pobieramy (ostrożnie)."""
+        """None = wolno pobrać; inaczej powód. Ostrożniej niż RFC 9309 (jak urllib.robotparser):
+        404 i inne 4xx = brak ograniczeń; 401/403 (zwykle blokada automatów), 5xx i błąd sieci = nie pobieramy."""
         parts = urlsplit(url)
         base = f"{parts.scheme}://{parts.netloc}"
         entry = self._robots.get(base)
@@ -104,7 +104,7 @@ class Http:
                     parser.allow_all = True
                 else:
                     parser.disallow_all = True
-                    failure = f"nie udało się pobrać robots.txt ({msg})"
+                    failure = f"sklep blokuje automat z tego serwera – robots.txt niedostępny ({msg})"
             entry = (parser, failure)
             self._robots[base] = entry
         parser, failure = entry

@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from pricefeed.adapters import ADAPTERS  # noqa: E402
-from pricefeed.matching import MARKET_CURRENCY, evaluate  # noqa: E402
+from pricefeed.matching import MARKET_CURRENCY, evaluate, normalize  # noqa: E402
 from pricefeed.model import SourceDisabled, SourceError, SourceResult, iso  # noqa: E402
 from pricefeed.net import Http  # noqa: E402
 
@@ -90,18 +90,19 @@ def run_shop(shop: dict, product: dict, ctx: Context) -> SourceResult:
 
         # ustawienia metody mogą nadpisać ustawienia sklepu (np. seller_missing tylko dla stron produktów)
         effective = shop | {k: method[k] for k in METHOD_OVERRIDES if k in method}
-        accepted, rejected = [], {}
-        seen = set()
+        rejected: dict[str, int] = {}
+        unique: dict[tuple, object] = {}
         for r in raw:
             offer, reason = evaluate(r, effective, product, method["type"], ctx.now, ctx.max_age_hours)
             if offer is None:
                 rejected[reason] = rejected.get(reason, 0) + 1
                 continue
-            key = (offer.url, offer.price, offer.color)
-            if key in seen:
-                continue
-            seen.add(key)
-            accepted.append(offer)
+            # Ta sama oferta bywa opisana na kilku stronach (np. warianty kolorów w JSON-LD każdej karty).
+            key = (normalize(offer.color or offer.title), round(offer.price, 2), offer.availability)
+            prev = unique.get(key)
+            if prev is None or (_url_matches_color(offer) and not _url_matches_color(prev)):
+                unique[key] = offer
+        accepted = list(unique.values())
         status = "ok" if accepted else "no_match"
         message = None if accepted else (
             "brak oferty spełniającej kryteria" + (f" (odrzucono: {_top(rejected)})" if rejected else " (źródło nie zwróciło ofert)")
@@ -114,12 +115,26 @@ def run_shop(shop: dict, product: dict, ctx: Context) -> SourceResult:
     return SourceResult(name, market, "disabled", None, "; ".join(notes) or "brak metod", ctx.now)
 
 
+def _url_matches_color(offer) -> bool:
+    """Czy link prowadzi do karty właściwego koloru (np. „…-srebrny-…" dla Silver)."""
+    if not offer.color:
+        return False
+    url = normalize(offer.url)
+    names = [offer.color, *COLOR_ALIASES.get(offer.color, [])]
+    return any(normalize(n) in url for n in names)
+
+
 def _top(rejected: dict[str, int]) -> str:
     return ", ".join(f"{k} ×{v}" for k, v in sorted(rejected.items(), key=lambda kv: -kv[1])[:3])
 
 
+COLOR_ALIASES: dict[str, list[str]] = {}
+
+
 def build_feed(cfg: dict, ctx: Context) -> dict:
     product = cfg["product"]
+    COLOR_ALIASES.clear()
+    COLOR_ALIASES.update(product.get("colors", {}))
     results = [run_shop(shop, product, ctx) for shop in cfg.get("shops", [])]
     return {
         "schema": SCHEMA,
@@ -134,6 +149,9 @@ def print_summary(feed: dict) -> None:
     print(f"prices.json – {feed['generatedAt']} – ofert: {len(feed['offers'])}")
     for s in feed["sources"]:
         print(f"  [{s['status']:>8}] {s['market']} {s['shop']:<14} {s['method'] or '-':<20} {s['offers']} ofert  {s['message'] or ''}")
+    for o in sorted(feed["offers"], key=lambda o: (o["market"], o["price"] + o["shipping"])):
+        print(f"    {o['market']} {o['shop']:<14} {o['price'] + o['shipping']:>9.2f} {o['currency']}  {o['color'] or '?':<9} "
+              f"{o['availability']:<12} {o['seller']:<14} {o['url'][:90]}")
     for market in ("UK", "PL"):
         offers = [o for o in feed["offers"] if o["market"] == market and o["availability"] != "out_of_stock"]
         if offers:
