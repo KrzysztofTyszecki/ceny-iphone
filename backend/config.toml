@@ -133,7 +133,12 @@ default_shipping = 0.0
   [[shops.methods]]
   type = "structured-data"
   seller_missing = "assume_shop"
-  urls = []                     # wklej adresy stron iPhone 18 Pro Max 256 GB z mediaexpert.pl
+  urls = [
+    "https://www.mediaexpert.pl/smartfony-i-zegarki/smartfony/smartfon-apple-iphone-18-pro-max-5g-black-256gb",
+    "https://www.mediaexpert.pl/smartfony-i-zegarki/smartfony/smartfon-apple-iphone-18-pro-max-5g-silver-256gb",
+    "https://www.mediaexpert.pl/smartfony-i-zegarki/smartfony/smartfon-apple-iphone-18-pro-max-5g-burgundy-256gb",
+    "https://www.mediaexpert.pl/smartfony-i-zegarki/smartfony/smartfon-apple-iphone-18-pro-max-5g-glacier-256gb",
+  ]
 
 [[shops]]
 name = "RTV Euro AGD"
@@ -201,7 +206,7 @@ default_shipping = 0.0
 [[shops]]
 name = "Morele"
 market = "PL"
-seller_allow = ["Morele", "morele.net", "Morele.net sp. z o.o."]
+seller_allow = ["Morele", "morele.net", "Morele.net", "Morele.net sp. z o.o."]
 seller_missing = "reject"
 sim_free_by_default = true
 default_shipping = 0.0
@@ -213,8 +218,15 @@ default_shipping = 0.0
 
   [[shops.methods]]
   type = "structured-data"
-  seller_missing = "assume_shop"
-  urls = []                     # wklej adresy stron iPhone 18 Pro Max 256 GB z morele.net
+  # Na morele.net wiele kart iPhone'ów to oferty zewnętrznych sprzedawców („Market", wersje ZD/A, QN/A),
+  # dlatego oferta jest przyjmowana tylko wtedy, gdy strona jawnie podaje Morele jako sprzedawcę.
+  seller_missing = "reject"
+  urls = [
+    "https://www.morele.net/smartfon-apple-iphone-18-pro-max-5g-12-256gb-burgundowy-mjxq4hx-a-600486195/",
+    "https://www.morele.net/smartfon-apple-mobile-phone-iphone-18-pro-max-256gb-black-mjxn4-600884271/",
+    "https://www.morele.net/smartfon-apple-mobile-phone-iphone-18-pro-max-256gb-glacier-mjxr4-600884274/",
+    "https://www.morele.net/smartfon-apple-iphone-18-pro-max-5g-256gb-srebrny-mjxp4zd-a-600747864/",
+  ]
 
 [[shops]]
 name = "iDream"
@@ -227,7 +239,10 @@ default_shipping = 0.0
 
   [[shops.methods]]
   type = "structured-data"
-  urls = []                     # wklej adresy stron iPhone 18 Pro Max 256 GB z idream.pl
+  urls = [
+    "https://idream.pl/products/iphone-18-pro-max-256gb-blekit-lodowca-mjxr4hx-a",
+    "https://idream.pl/products/iphone-18-pro-max-256gb-burgund-mjxq4hx-a",
+  ]
 
 [[shops]]
 name = "iSpot"

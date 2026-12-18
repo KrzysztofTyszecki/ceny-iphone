@@ -1,0 +1,32 @@
+# Diagnostyka: co dana strona produktu publikuje i co odczyta z niej agregator.
+# Actions → inspect-page → Run workflow → wklej adres (i opcjonalnie nazwę sklepu z config.toml).
+name: inspect-page
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Adres strony produktu"
+        required: true
+      shop:
+        description: "Nazwa sklepu z config.toml (opcjonalnie)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Sprawdź stronę
+        env:
+          PAGE_URL: ${{ inputs.url }}
+          SHOP: ${{ inputs.shop }}
+        run: python backend/tools/inspect_page.py "$PAGE_URL" --shop "$SHOP"
