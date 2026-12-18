@@ -15,6 +15,11 @@ object PriceLogic {
 
     private val WARSAW: ZoneId = ZoneId.of("Europe/Warsaw")
 
+    private val AVAILABILITY_RANK = mapOf(
+        Availability.IN_STOCK to 0, Availability.LIMITED to 1, Availability.PREORDER to 2,
+        Availability.UNKNOWN to 3, Availability.OUT_OF_STOCK to 4,
+    )
+
     // ---------------------------------------------------------------- walidacja
 
     /** Zwraca powód odrzucenia oferty albo null, jeżeli oferta spełnia wszystkie warunki. */
@@ -68,6 +73,10 @@ object PriceLogic {
                     { !it.first.availability.purchasable },
                     { it.second ?: Double.MAX_VALUE },
                     { it.first.price + it.first.shipping },
+                    // remis cenowy: stała kolejność, żeby „najlepszy sklep" nie skakał między przebiegami
+                    { AVAILABILITY_RANK.getValue(it.first.availability) },
+                    { it.first.shop.lowercase() },
+                    { it.first.color?.lowercase() ?: "" },
                 )
             )
             .toList()
@@ -103,8 +112,8 @@ object PriceLogic {
         val market = best.offer.market
         val last = history.lastOrNull { it.market == market }
         val sourcePrice = round2(best.offer.price + best.offer.shipping)
+        // Zmiana sklepu przy tej samej cenie to nie zmiana ceny – nie trafia do historii.
         val changed = last == null ||
-            !last.shop.equals(best.offer.shop, ignoreCase = true) ||
             abs(last.sourcePrice - sourcePrice) >= 0.01 ||
             abs(last.pricePln - best.pricePln) >= Rules.MIN_PLN_DELTA_FOR_HISTORY
         if (!changed) return history

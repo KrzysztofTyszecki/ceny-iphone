@@ -267,7 +267,7 @@ private fun SourcesCard(s: AppState) {
         s.sources.sortedWith(compareBy<SourceStatus>({ it.market.ordinal }, { it.shop.lowercase() })).forEach { src ->
             val (mark, desc) = when (src.state) {
                 SourceState.OK -> "✓" to "OK · ofert: ${src.offerCount} · ${sourceLabel(src.method ?: "")}"
-                SourceState.NO_MATCH -> "○" to "brak oferty spełniającej kryteria" + (src.message?.let { " ($it)" } ?: "")
+                SourceState.NO_MATCH -> "○" to (src.message ?: "brak oferty spełniającej kryteria")
                 SourceState.ERROR -> "!" to "błąd: ${src.message ?: "nieznany"} – zachowano ostatnią poprawną cenę (max ${Rules.OFFER_MAX_AGE_HOURS} h)"
                 SourceState.DISABLED -> "–" to "wyłączone" + (src.message?.let { ": $it" } ?: "")
             }

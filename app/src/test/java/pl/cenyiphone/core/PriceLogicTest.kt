@@ -164,6 +164,19 @@ class PriceLogicTest {
         assertEquals(Trend.NONE, PriceLogic.trend(Market.PL, h, NOW))
     }
 
+    @Test fun equalPricesDoNotFlipShopOrAddHistory() {
+        val mm = offer(shop = "MediaMarkt", price = 6799.0)
+        val rtv = offer(shop = "RTV Euro AGD", price = 6799.0)
+        val xkom = offer(shop = "x-kom", price = 6799.0)
+        // ta sama cena w trzech sklepach, różna kolejność na liście → zawsze ten sam „najlepszy" sklep
+        assertEquals("MediaMarkt", PriceLogic.best(Market.PL, listOf(rtv, xkom, mm), FX, NOW)!!.offer.shop)
+        assertEquals("MediaMarkt", PriceLogic.best(Market.PL, listOf(mm, xkom, rtv), FX, NOW)!!.offer.shop)
+        // zmiana sklepu przy tej samej cenie nie jest zmianą ceny
+        var h = PriceLogic.updateHistory(emptyList(), PriceLogic.best(Market.PL, listOf(mm), FX, NOW), NOW)
+        h = PriceLogic.updateHistory(h, PriceLogic.best(Market.PL, listOf(rtv), FX, NOW), NOW + H)
+        assertEquals(1, h.size)
+    }
+
     @Test fun indicatorStates() {
         assertEquals(SyncIndicator.NONE, PriceLogic.indicator(AppState(), NOW))
         assertEquals(SyncIndicator.REFRESHING, PriceLogic.indicator(AppState(refreshingSince = NOW - 10_000), NOW))
