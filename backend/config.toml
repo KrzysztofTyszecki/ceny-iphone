@@ -1,0 +1,244 @@
+# Konfiguracja agregatora cen iPhone 18 Pro Max 256 GB.
+# Sekrety (klucze API, linki do feedów z kluczem) podajesz WYŁĄCZNIE jako zmienne środowiskowe /
+# GitHub Secrets – w tym pliku są tylko ich NAZWY (*_env).
+#
+# Kolejność metod w [[shops.methods]] = kolejność prób. Jeśli metoda zgłosi błąd, próbowana jest następna.
+# Metoda bez wymaganego sekretu / adresów jest pomijana i opisana w statusie źródła („disabled").
+#
+# Sprzedawca („tylko wiarygodni sprzedawcy"):
+#   seller_allow   – nazwy, które uznajemy za sam sklep; inny sprzedawca (marketplace) = oferta odrzucona.
+#   seller_missing – co zrobić, gdy źródło NIE podaje sprzedawcy: "reject" (odrzuć) albo "assume_shop".
+#   Dla metody structured-data ustawiamy "assume_shop", bo adresy w `urls` to karty ofert samego sklepu,
+#   a adapter i tak szuka na stronie tekstu „Sprzedawca: …" / „Sprzedaż i wysyłka przez …" / „Sold by …"
+#   i odrzuca ofertę, jeśli wskazany jest ktoś spoza seller_allow. Feedy bez pola sprzedawcy są odrzucane
+#   (chyba że po sprawdzeniu feedu ustawisz w danej metodzie seller_missing = "assume_shop").
+#   Ustawienia seller_*, sim_free_by_default, default_shipping można nadpisać w pojedynczej metodzie.
+
+[product]
+id = "iphone-18-pro-max-256"
+# Wszystkie frazy muszą wystąpić w nazwie oferty (porównanie bez wielkości liter i polskich znaków).
+require_all = ["iphone 18 pro max"]
+storage_gb = 256
+# Opcjonalnie: EAN-y wariantów 256 GB – dopasowanie po EAN jest najpewniejsze (uzupełnij, gdy je znasz).
+gtins = []
+
+[product.colors]
+# kolor kanoniczny = [aliasy w nazwach ofert]
+"Black" = ["Deep Black", "Czarny", "Dark Gray"]
+"Silver" = ["Srebrny"]
+"Glacier" = ["Błękit lodowca", "Light Blue", "Lodowy"]
+"Burgundy" = ["Burgund", "Burgundowy", "Bordowy"]
+
+[defaults]
+# Uczciwa identyfikacja automatu. Podmień adres na swoje repozytorium.
+user_agent = "CenyiPhoneBot/1.0 (+https://github.com/KrzysztofTyszecki/ceny-iphone; prywatny monitor cen, 2x dziennie)"
+request_delay_seconds = 4       # odstęp między zapytaniami do tego samego serwisu
+timeout_seconds = 25
+max_source_age_hours = 48       # dane źródła (np. feed) starsze niż to są odrzucane
+
+# =====================================================================================  WIELKA BRYTANIA
+
+[[shops]]
+name = "Amazon UK"
+market = "UK"
+# Akceptujemy wyłącznie oferty sprzedawane przez sam Amazon (nie przez sprzedawców marketplace).
+seller_allow = ["Amazon", "Amazon.co.uk", "Amazon UK", "Amazon EU", "Amazon EU S.a.r.L.", "Amazon EU S.à r.l."]
+seller_missing = "reject"
+sim_free_by_default = true      # Amazon UK sprzedaje iPhone'y odblokowane
+default_shipping = 0.0
+
+  [[shops.methods]]
+  type = "amazon-creators-api"  # oficjalne, darmowe – wymaga konta Associates z dostępem do Creators API
+  asins = []                    # ASIN-y wariantów 256 GB (wszystkie kolory) – np. z adresu amazon.co.uk/dp/<ASIN>
+  token_url = "https://api.amazon.co.uk/auth/o2/token"
+  marketplace = "www.amazon.co.uk"
+  client_id_env = "AMAZON_CREATORS_CLIENT_ID"
+  client_secret_env = "AMAZON_CREATORS_CLIENT_SECRET"
+  partner_tag_env = "AMAZON_PARTNER_TAG"
+
+  [[shops.methods]]
+  type = "keepa-api"            # oficjalne API Keepa – płatne, bez wymogów sprzedażowych Amazon
+  asins = []
+  domain = 2                    # 2 = amazon.co.uk
+  api_key_env = "KEEPA_API_KEY"
+
+[[shops]]
+name = "Currys"
+market = "UK"
+seller_allow = ["Currys", "Currys PC World", "Currys UK"]
+seller_missing = "reject"
+sim_free_by_default = true      # karty iPhone'ów w Currys to telefony SIM-free („Type: SIM-free smartphone");
+                                # oferty z abonamentem odrzuca filtr słów (contract / pay monthly / plan)
+default_shipping = 0.0
+
+  [[shops.methods]]
+  type = "awin-feed"            # oficjalny dzienny feed Currys w Awin (program 1599) – po akceptacji jako wydawca
+  feed_url_env = "AWIN_FEED_URL"
+  advertiser_ids = [1599]
+
+  [[shops.methods]]
+  type = "structured-data"      # zapasowo: dane schema.org ze stron produktów
+  seller_missing = "assume_shop"
+  urls = [
+    "https://www.currys.co.uk/products/apple-iphone-18-pro-max-256-gb-black-10310313.html",
+    "https://www.currys.co.uk/products/apple-iphone-18-pro-max-256-gb-silver-10310314.html",
+  ]
+
+[[shops]]
+name = "John Lewis"
+market = "UK"
+seller_allow = ["John Lewis", "John Lewis & Partners", "John Lewis plc"]
+seller_missing = "assume_shop"  # John Lewis nie prowadzi marketplace
+sim_free_by_default = true      # adres dotyczy wersji „SIM Free"
+default_shipping = 0.0          # „Free standard delivery" na stronie produktu
+
+  [[shops.methods]]
+  type = "merchant-feed"        # katalog produktów z Impact (John Lewis działa w Impact) – format Google
+  format = "google"
+  feed_url_env = "JOHNLEWIS_FEED_URL"
+
+  [[shops.methods]]
+  type = "structured-data"
+  urls = ["https://www.johnlewis.com/apple-iphone-18-pro-max-ios-6-9-inch-5g-sim-free-256gb/p115930260"]
+
+[[shops]]
+name = "Apple UK"
+market = "UK"
+seller_allow = ["Apple", "Apple UK", "Apple Store"]
+seller_missing = "assume_shop"
+sim_free_by_default = true
+default_shipping = 0.0
+
+  [[shops.methods]]
+  type = "structured-data"      # Apple nie ma publicznego API cen; strona może nie zawierać schema.org
+  urls = ["https://www.apple.com/uk/shop/buy-iphone/iphone-18-pro"]   # zweryfikuj adres w przeglądarce
+
+# =====================================================================================  POLSKA
+# W polskich sklepach telefony są sprzedawane bez simlocka → sim_free_by_default = true.
+# Większość ma marketplace – dlatego seller_missing = "reject" tam, gdzie strona może pokazywać obcych sprzedawców.
+
+[[shops]]
+name = "Media Expert"
+market = "PL"
+seller_allow = ["Media Expert", "MediaExpert", "TERG S.A.", "TERG"]
+seller_missing = "reject"
+sim_free_by_default = true
+default_shipping = 0.0
+
+  [[shops.methods]]
+  type = "merchant-feed"        # feed z programu partnerskiego Media Expert (własny program / Webgains)
+  format = "google"
+  feed_url_env = "MEDIAEXPERT_FEED_URL"
+
+  [[shops.methods]]
+  type = "structured-data"
+  seller_missing = "assume_shop"
+  urls = []                     # wklej adresy stron iPhone 18 Pro Max 256 GB z mediaexpert.pl
+
+[[shops]]
+name = "RTV Euro AGD"
+market = "PL"
+seller_allow = ["RTV Euro AGD", "RTV EURO AGD", "euro.com.pl", "Euro-net", "Euro-net Sp. z o.o."]
+seller_missing = "reject"
+sim_free_by_default = true
+default_shipping = 0.0
+
+  [[shops.methods]]
+  type = "merchant-feed"
+  format = "google"
+  feed_url_env = "RTVEURO_FEED_URL"
+
+  [[shops.methods]]
+  type = "structured-data"
+  seller_missing = "assume_shop"
+  urls = [
+    "https://www.euro.com.pl/telefony-komorkowe/apple-apple-iphone-18-pro-max-256gb-dark-gray.bhtml",
+    "https://www.euro.com.pl/telefony-komorkowe/apple-iphone-18-pro-max-256gb-srebrny.bhtml",
+    "https://www.euro.com.pl/telefony-komorkowe/apple-apple-iphone-18-pro-max-256gb-light-blue.bhtml",
+  ]
+
+[[shops]]
+name = "MediaMarkt"
+market = "PL"
+# Na mediamarkt.pl są też oferty marketplace (np. „Sprzedaż i wysyłka przez …") – te są odrzucane.
+seller_allow = ["MediaMarkt", "Media Markt", "MediaMarkt Polska", "Media-Saturn"]
+seller_missing = "reject"
+sim_free_by_default = true
+default_shipping = 0.0
+
+  [[shops.methods]]
+  type = "merchant-feed"
+  format = "google"
+  feed_url_env = "MEDIAMARKT_FEED_URL"
+
+  [[shops.methods]]
+  type = "structured-data"
+  seller_missing = "assume_shop"  # adresy poniżej to oferty samego MediaMarkt (numery 15073xx), nie marketplace
+  urls = [
+    "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-256-gb-czarny-mjxn4hxa-1507379.html",
+    "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-256-gb-srebrny-mjxp4hxa-1507380.html",
+    "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-256-gb-blekit-lodowca-mjxr4hxa-1507382.html",
+  ]
+
+[[shops]]
+name = "x-kom"
+market = "PL"
+seller_allow = ["x-kom", "x-kom sp. z o.o.", "x kom"]
+seller_missing = "reject"
+sim_free_by_default = true
+default_shipping = 0.0
+
+  [[shops.methods]]
+  type = "merchant-feed"        # program partnerski x-kom (SalesMasters) – jeśli udostępnia feed
+  format = "google"
+  feed_url_env = "XKOM_FEED_URL"
+
+  [[shops.methods]]
+  type = "structured-data"
+  seller_missing = "assume_shop"
+  urls = ["https://www.x-kom.pl/p/1593634-smartfon-telefon-apple-iphone-18-pro-max-256gb-czarny.html"]
+
+[[shops]]
+name = "Morele"
+market = "PL"
+seller_allow = ["Morele", "morele.net", "Morele.net sp. z o.o."]
+seller_missing = "reject"
+sim_free_by_default = true
+default_shipping = 0.0
+
+  [[shops.methods]]
+  type = "merchant-feed"
+  format = "ceneo"
+  feed_url_env = "MORELE_FEED_URL"
+
+  [[shops.methods]]
+  type = "structured-data"
+  seller_missing = "assume_shop"
+  urls = []                     # wklej adresy stron iPhone 18 Pro Max 256 GB z morele.net
+
+[[shops]]
+name = "iDream"
+market = "PL"
+# Apple Premium Partner – autoryzowany sprzedawca bez marketplace.
+seller_allow = ["iDream", "iDream.pl"]
+seller_missing = "assume_shop"
+sim_free_by_default = true
+default_shipping = 0.0
+
+  [[shops.methods]]
+  type = "structured-data"
+  urls = []                     # wklej adresy stron iPhone 18 Pro Max 256 GB z idream.pl
+
+[[shops]]
+name = "iSpot"
+market = "PL"
+# Autoryzowany sprzedawca Apple (Apple Premium Partner). Wyłączony, dopóki nie dodasz adresów.
+enabled = false
+seller_allow = ["iSpot", "iSpot.pl"]
+seller_missing = "assume_shop"
+sim_free_by_default = true
+default_shipping = 0.0
+
+  [[shops.methods]]
+  type = "structured-data"
+  urls = []

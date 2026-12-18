@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Widżet 2 × 1. Android 12+ używa targetCellWidth/Height, starsze wersje – minWidth/minHeight
+  (wzór 70 × n − 30 dp: 2 kolumny = 110 dp, 1 wiersz = 40 dp).
+  updatePeriodMillis = 0: odświeżaniem zarządza WorkManager (system i tak nie pozwala na < 30 min).
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_description"
+    android:initialLayout="@layout/widget_price"
+    android:previewLayout="@layout/widget_price"
+    android:minWidth="110dp"
+    android:minHeight="40dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="40dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="1"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

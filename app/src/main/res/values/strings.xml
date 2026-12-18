@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ceny iPhone</string>
+    <string name="widget_name">iPhone 18 Pro Max – ceny UK / PL</string>
+    <string name="widget_description">Najniższa zweryfikowana cena iPhone 18 Pro Max 256 GB: UK (przeliczona na PLN) i Polska.</string>
+    <string name="widget_label_uk" translatable="false">🇬🇧 UK:</string>
+    <string name="widget_label_pl" translatable="false">🇵🇱 PL:</string>
+    <string name="widget_no_price" translatable="false">—</string>
+    <string name="widget_refresh">Odśwież ceny</string>
+    <string name="channel_sync">Aktualizacja cen</string>
+    <string name="channel_sync_description">Krótkie powiadomienie podczas ręcznego odświeżania (tylko Android 10–11).</string>
+    <string name="notification_sync_title">Sprawdzam ceny iPhone 18 Pro Max…</string>
+</resources>

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.CenyIphone" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- Style widżetu. Rozmiary w dp są nadpisywane w kodzie (WidgetRenderer) wg realnego rozmiaru widżetu. -->
+    <style name="WidgetText">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+    </style>
+
+    <style name="WidgetLabel" parent="WidgetText">
+        <item name="android:textColor">@color/widget_text_secondary</item>
+        <item name="android:textSize">11dp</item>
+        <item name="android:layout_marginEnd">4dp</item>
+    </style>
+
+    <style name="WidgetAmount" parent="WidgetText">
+        <item name="android:textColor">@color/deal_neutral</item>
+        <item name="android:textSize">16dp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:fontFamily">sans-serif</item>
+    </style>
+
+    <style name="WidgetArrow" parent="WidgetText">
+        <item name="android:textColor">@color/trend_down</item>
+        <item name="android:textSize">10dp</item>
+        <item name="android:layout_marginStart">3dp</item>
+    </style>
+</resources>

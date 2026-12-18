@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_bg">#1F2023</color>
+    <color name="widget_text_secondary">#A9ACB3</color>
+
+    <color name="deal_neutral">#ECECEF</color>
+    <color name="deal_good">#8BC896</color>
+    <color name="deal_very_good">#3EDB74</color>
+    <color name="deal_excellent">#FFC547</color>
+
+    <color name="trend_down">#7BCF86</color>
+    <color name="trend_up">#FF8A80</color>
+</resources>

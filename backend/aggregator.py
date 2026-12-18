@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""
+Agregator cen → prices.json (schemat 1) dla aplikacji „Ceny iPhone".
+
+    python backend/aggregator.py --config backend/config.toml --out public/prices.json
+
+Tylko biblioteka standardowa (Python ≥ 3.11). Sekrety (klucze API, linki do feedów)
+są czytane ze zmiennych środowiskowych i nigdy nie trafiają do wyniku.
+Kod wyjścia: 0 – feed zapisany (nawet jeśli część źródeł zgłosiła błąd), 2 – błąd konfiguracji.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from pricefeed.adapters import ADAPTERS  # noqa: E402
+from pricefeed.matching import MARKET_CURRENCY, evaluate  # noqa: E402
+from pricefeed.model import SourceDisabled, SourceError, SourceResult, iso  # noqa: E402
+from pricefeed.net import Http  # noqa: E402
+
+SCHEMA = 1
+METHOD_OVERRIDES = ("seller_missing", "seller_allow", "sim_free_by_default", "default_shipping", "assume_new_if_missing")
+
+
+@dataclass
+class Context:
+    http: Http
+    now: datetime
+    env: dict = field(default_factory=dict)
+    max_age_hours: float = 48.0
+
+
+def validate_config(cfg: dict) -> None:
+    product = cfg.get("product") or {}
+    for key in ("id", "require_all", "storage_gb"):
+        if key not in product:
+            raise ValueError(f"[product] brak klucza '{key}'")
+    names = set()
+    for shop in cfg.get("shops", []):
+        for key in ("name", "market", "methods"):
+            if key not in shop:
+                raise ValueError(f"[[shops]] brak klucza '{key}' ({shop.get('name', '?')})")
+        if shop["market"] not in MARKET_CURRENCY:
+            raise ValueError(f"{shop['name']}: market musi być UK albo PL")
+        key = (shop["market"], shop["name"].lower())
+        if key in names:
+            raise ValueError(f"zduplikowany sklep {shop['name']} ({shop['market']})")
+        names.add(key)
+        for m in shop["methods"]:
+            if m.get("type") not in ADAPTERS:
+                raise ValueError(f"{shop['name']}: nieznana metoda '{m.get('type')}' (dostępne: {', '.join(ADAPTERS)})")
+
+
+def run_shop(shop: dict, product: dict, ctx: Context) -> SourceResult:
+    name, market = shop["name"], shop["market"]
+    if not shop.get("enabled", True):
+        return SourceResult(name, market, "disabled", None, "wyłączone w config.toml", ctx.now)
+
+    notes: list[str] = []
+    failed_method: str | None = None
+    for method in shop["methods"]:
+        if not method.get("enabled", True):
+            continue
+        adapter = ADAPTERS[method["type"]]
+        missing = [k for k in adapter.required_env(method) if not ctx.env.get(k)]
+        if missing:
+            notes.append(f"{method['type']}: brak sekretu {', '.join(missing)}")
+            continue
+        try:
+            raw = adapter.fetch(shop, method, ctx)
+        except SourceDisabled as e:
+            notes.append(f"{method['type']}: {e}")
+            continue
+        except SourceError as e:
+            notes.append(f"{method['type']}: {e}")
+            failed_method = failed_method or method["type"]
+            continue  # spróbuj kolejnej metody (np. Keepa po Creators API)
+        except Exception as e:  # błąd w adapterze nie może zatrzymać całego przebiegu
+            notes.append(f"{method['type']}: nieoczekiwany błąd {type(e).__name__}: {e}")
+            failed_method = failed_method or method["type"]
+            continue
+
+        # ustawienia metody mogą nadpisać ustawienia sklepu (np. seller_missing tylko dla stron produktów)
+        effective = shop | {k: method[k] for k in METHOD_OVERRIDES if k in method}
+        accepted, rejected = [], {}
+        seen = set()
+        for r in raw:
+            offer, reason = evaluate(r, effective, product, method["type"], ctx.now, ctx.max_age_hours)
+            if offer is None:
+                rejected[reason] = rejected.get(reason, 0) + 1
+                continue
+            key = (offer.url, offer.price, offer.color)
+            if key in seen:
+                continue
+            seen.add(key)
+            accepted.append(offer)
+        status = "ok" if accepted else "no_match"
+        message = None if accepted else (
+            "brak oferty spełniającej kryteria" + (f" (odrzucono: {_top(rejected)})" if rejected else " (źródło nie zwróciło ofert)")
+        )
+        return SourceResult(name, market, status, method["type"], message, ctx.now, accepted, rejected)
+
+    if failed_method:
+        return SourceResult(name, market, "error", failed_method, "; ".join(notes)[:400], ctx.now)
+    # żadna metoda nie mogła ruszyć (brak kluczy / adresów)
+    return SourceResult(name, market, "disabled", None, "; ".join(notes) or "brak metod", ctx.now)
+
+
+def _top(rejected: dict[str, int]) -> str:
+    return ", ".join(f"{k} ×{v}" for k, v in sorted(rejected.items(), key=lambda kv: -kv[1])[:3])
+
+
+def build_feed(cfg: dict, ctx: Context) -> dict:
+    product = cfg["product"]
+    results = [run_shop(shop, product, ctx) for shop in cfg.get("shops", [])]
+    return {
+        "schema": SCHEMA,
+        "product": product["id"],
+        "generatedAt": iso(ctx.now),
+        "offers": [o.to_json() for r in results for o in r.offers],
+        "sources": [r.to_json() for r in results],
+    }
+
+
+def print_summary(feed: dict) -> None:
+    print(f"prices.json – {feed['generatedAt']} – ofert: {len(feed['offers'])}")
+    for s in feed["sources"]:
+        print(f"  [{s['status']:>8}] {s['market']} {s['shop']:<14} {s['method'] or '-':<20} {s['offers']} ofert  {s['message'] or ''}")
+    for market in ("UK", "PL"):
+        offers = [o for o in feed["offers"] if o["market"] == market and o["availability"] != "out_of_stock"]
+        if offers:
+            best = min(offers, key=lambda o: o["price"] + o["shipping"])
+            print(f"  najniższa {market}: {best['price'] + best['shipping']:.2f} {best['currency']} – {best['shop']} ({best['color'] or '?'})")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", default=str(Path(__file__).with_name("config.toml")))
+    ap.add_argument("--out", default="public/prices.json")
+    ap.add_argument("--only", help="uruchom tylko ten sklep (nazwa z config.toml) – do testów")
+    args = ap.parse_args(argv)
+
+    try:
+        cfg = tomllib.loads(Path(args.config).read_text(encoding="utf-8"))
+        validate_config(cfg)
+    except (OSError, tomllib.TOMLDecodeError, ValueError) as e:
+        print(f"Błąd konfiguracji: {e}", file=sys.stderr)
+        return 2
+    if args.only:
+        cfg["shops"] = [s for s in cfg["shops"] if s["name"].lower() == args.only.lower()]
+
+    d = cfg.get("defaults", {})
+    ctx = Context(
+        http=Http(user_agent=d.get("user_agent", "CenyiPhoneBot/1.0"), timeout=float(d.get("timeout_seconds", 25)),
+                  delay_seconds=float(d.get("request_delay_seconds", 4))),
+        now=datetime.now(timezone.utc),
+        env=dict(os.environ),
+        max_age_hours=float(d.get("max_source_age_hours", 48)),
+    )
+    feed = build_feed(cfg, ctx)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(json.dumps(feed, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(out)
+    print_summary(feed)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

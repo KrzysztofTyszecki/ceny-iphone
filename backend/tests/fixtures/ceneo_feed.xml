@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<offers xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="1"><group name="other">
+<o id="1" url="https://www.morele.net/apple-iphone-18-pro-max-256gb-burgund-1.html" price="6699.00" avail="1" stock="5">
+<cat><![CDATA[Smartfony]]></cat><name><![CDATA[Smartfon Apple iPhone 18 Pro Max 256GB Burgund]]></name>
+<attrs><a name="Producent"><![CDATA[Apple]]></a><a name="EAN"><![CDATA[0195951411000]]></a><a name="Kolor"><![CDATA[Burgund]]></a></attrs></o>
+<o id="2" url="https://www.morele.net/odnowiony.html" price="5499.00" avail="1"><name><![CDATA[Apple iPhone 18 Pro Max 256GB (odnowiony)]]></name></o>
+</group></offers>

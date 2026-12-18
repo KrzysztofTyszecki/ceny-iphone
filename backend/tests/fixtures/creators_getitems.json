@@ -1,0 +1,7 @@
+{"itemsResult":{"items":[{"asin":"B0TESTASIN","detailPageURL":"https://www.amazon.co.uk/dp/B0TESTASIN?tag=x-21",
+ "itemInfo":{"title":{"displayValue":"Apple iPhone 18 Pro Max 256GB: 6.9-inch display, A20 Pro — Glacier"}},
+ "offersV2":{"listings":[
+   {"availability":{"type":"IN_STOCK","message":"In stock"},"condition":{"value":"New"},"isBuyBoxWinner":true,
+    "merchantInfo":{"id":"A3P5ROKL5A1OLE","name":"Amazon.co.uk"},"price":{"money":{"amount":1239.0,"currency":"GBP","displayAmount":"£1,239.00"}}},
+   {"availability":{"type":"IN_STOCK"},"condition":{"value":"New"},"merchantInfo":{"name":"PhoneDealz Ltd"},
+    "price":{"money":{"amount":1150.0,"currency":"GBP"}}}]}}]}}

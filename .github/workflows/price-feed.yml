@@ -1,0 +1,72 @@
+# Agregator cen → GitHub Pages (https://<login>.github.io/<repo>/prices.json)
+# Uruchamia się 2× dziennie i na żądanie (Actions → price-feed → Run workflow).
+# Sekrety: Settings → Secrets and variables → Actions → New repository secret.
+name: price-feed
+
+on:
+  schedule:
+    - cron: "17 4 * * *"    # 05:17 czasu PL zimą
+    - cron: "47 15 * * *"   # 16:47 czasu PL zimą
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["backend/**", ".github/workflows/price-feed.yml"]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: price-feed
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Odczyt podtrzymuje w cache klucz podpisu APK (build-apk.yml) – GitHub usuwa cache nieużywany przez 7 dni.
+      - name: Podtrzymaj klucz podpisu APK
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ceny-iphone/sideload.jks
+          key: ceny-iphone-signing-v1
+
+      - name: Testy agregatora
+        run: python -m unittest discover -s backend/tests
+
+      - name: Pobierz i zweryfikuj ceny
+        env:
+          AMAZON_CREATORS_CLIENT_ID: ${{ secrets.AMAZON_CREATORS_CLIENT_ID }}
+          AMAZON_CREATORS_CLIENT_SECRET: ${{ secrets.AMAZON_CREATORS_CLIENT_SECRET }}
+          AMAZON_PARTNER_TAG: ${{ secrets.AMAZON_PARTNER_TAG }}
+          KEEPA_API_KEY: ${{ secrets.KEEPA_API_KEY }}
+          AWIN_FEED_URL: ${{ secrets.AWIN_FEED_URL }}
+          JOHNLEWIS_FEED_URL: ${{ secrets.JOHNLEWIS_FEED_URL }}
+          MEDIAEXPERT_FEED_URL: ${{ secrets.MEDIAEXPERT_FEED_URL }}
+          RTVEURO_FEED_URL: ${{ secrets.RTVEURO_FEED_URL }}
+          MEDIAMARKT_FEED_URL: ${{ secrets.MEDIAMARKT_FEED_URL }}
+          XKOM_FEED_URL: ${{ secrets.XKOM_FEED_URL }}
+          MORELE_FEED_URL: ${{ secrets.MORELE_FEED_URL }}
+        run: python backend/aggregator.py --config backend/config.toml --out public/prices.json
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}prices.json
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

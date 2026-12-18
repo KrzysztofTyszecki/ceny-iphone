@@ -1,0 +1,208 @@
+package pl.cenyiphone.core
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
+import kotlin.math.round
+
+/**
+ * Cała logika „co wolno pokazać" – czysta, deterministyczna, z jawnym `now`.
+ * Aplikacja i widżet korzystają wyłącznie z tych funkcji.
+ */
+object PriceLogic {
+
+    private val WARSAW: ZoneId = ZoneId.of("Europe/Warsaw")
+
+    // ---------------------------------------------------------------- walidacja
+
+    /** Zwraca powód odrzucenia oferty albo null, jeżeli oferta spełnia wszystkie warunki. */
+    fun rejectionReason(o: Offer, now: Long): String? {
+        val expectedCurrency = o.market.currency
+        return when {
+            o.currency != expectedCurrency -> "waluta ${o.currency}, oczekiwano $expectedCurrency"
+            !o.condition.equals("new", ignoreCase = true) -> "stan: ${o.condition} (tylko nowe)"
+            !o.simFree -> "nie SIM-free / z blokadą"
+            o.contract -> "oferta z umową operatora"
+            !o.sellerVerified -> "niezweryfikowany sprzedawca: ${o.seller}"
+            o.price.isNaN() || o.price <= 0.0 -> "brak ceny"
+            o.shipping.isNaN() || o.shipping < 0.0 -> "błędny koszt dostawy"
+            o.price !in (Rules.SANE_PRICE_RANGE[o.currency] ?: return "nieobsługiwana waluta") ->
+                "cena poza zakresem sensowności"
+            !o.url.startsWith("https://") -> "brak bezpiecznego linku do produktu"
+            o.checkedAt > now + 10 * 60_000L -> "data weryfikacji z przyszłości"
+            now - o.checkedAt > Rules.OFFER_MAX_AGE_HOURS * Rules.HOUR_MS -> "cena nieaktualna (starsza niż ${Rules.OFFER_MAX_AGE_HOURS} h)"
+            else -> null
+        }
+    }
+
+    fun isValid(o: Offer, now: Long): Boolean = rejectionReason(o, now) == null
+
+    fun isFxUsable(fx: FxRate?, now: Long): Boolean {
+        if (fx == null || fx.gbpPln.isNaN() || fx.gbpPln !in 3.0..10.0) return false
+        val effective = runCatching { LocalDate.parse(fx.effectiveDate) }.getOrNull() ?: return false
+        val today = Instant.ofEpochMilli(now).atZone(WARSAW).toLocalDate()
+        val ageDays = ChronoUnit.DAYS.between(effective, today)
+        return ageDays in -1..Rules.FX_MAX_AGE_DAYS
+    }
+
+    // ---------------------------------------------------------------- ceny
+
+    fun round2(v: Double): Double = round(v * 100.0) / 100.0
+
+    /** Cena końcowa w PLN (z dostawą). Dla UK wymaga używalnego kursu, inaczej null. */
+    fun pricePln(o: Offer, fx: FxRate?, now: Long): Double? = when (o.currency) {
+        "PLN" -> round2(o.price + o.shipping)
+        "GBP" -> if (isFxUsable(fx, now)) round2((o.price + o.shipping) * fx!!.gbpPln) else null
+        else -> null
+    }
+
+    /** Wszystkie ważne oferty rynku, posortowane od najtańszej (dostępne przed niedostępnymi). */
+    fun validOffers(market: Market, offers: List<Offer>, fx: FxRate?, now: Long): List<Pair<Offer, Double?>> =
+        offers.asSequence()
+            .filter { it.market == market && isValid(it, now) }
+            .map { it to pricePln(it, fx, now) }
+            .sortedWith(
+                compareBy<Pair<Offer, Double?>>(
+                    { !it.first.availability.purchasable },
+                    { it.second ?: Double.MAX_VALUE },
+                    { it.first.price + it.first.shipping },
+                )
+            )
+            .toList()
+
+    /** Najniższa zweryfikowana, kupowalna cena rynku – albo null, gdy nie ma czego pokazać. */
+    fun best(market: Market, offers: List<Offer>, fx: FxRate?, now: Long): BestPrice? {
+        val (offer, pln) = validOffers(market, offers, fx, now)
+            .firstOrNull { it.first.availability.purchasable && it.second != null } ?: return null
+        val thresholds = Rules.THRESHOLDS.getValue(market)
+        return BestPrice(offer, pln!!, thresholds.levelFor(pln))
+    }
+
+    // ---------------------------------------------------------------- scalanie
+
+    /**
+     * Scala oferty z nowego feedu z poprzednimi:
+     *  - źródło OK / NO_MATCH / DISABLED → jego stare oferty są zastępowane (lub usuwane),
+     *  - źródło z błędem → zostają ostatnie poprawne oferty (dopóki nie przekroczą limitu wieku),
+     *  - oferty przeterminowane są usuwane.
+     */
+    fun mergeOffers(previous: List<Offer>, feed: ParsedFeed, now: Long): List<Offer> {
+        val refreshed = HashSet<String>()
+        feed.sources.filter { it.state != SourceState.ERROR }.forEach { refreshed += it.shopKey }
+        feed.offers.forEach { refreshed += it.shopKey }
+        val kept = previous.filter { it.shopKey !in refreshed }
+        return (kept + feed.offers).filter { now - it.checkedAt <= Rules.OFFER_MAX_AGE_HOURS * Rules.HOUR_MS }
+    }
+
+    // ---------------------------------------------------------------- historia i trend
+
+    fun updateHistory(history: List<HistoryEntry>, best: BestPrice?, now: Long): List<HistoryEntry> {
+        if (best == null) return history
+        val market = best.offer.market
+        val last = history.lastOrNull { it.market == market }
+        val sourcePrice = round2(best.offer.price + best.offer.shipping)
+        val changed = last == null ||
+            !last.shop.equals(best.offer.shop, ignoreCase = true) ||
+            abs(last.sourcePrice - sourcePrice) >= 0.01 ||
+            abs(last.pricePln - best.pricePln) >= Rules.MIN_PLN_DELTA_FOR_HISTORY
+        if (!changed) return history
+        val entry = HistoryEntry(market, now, best.pricePln, sourcePrice, best.offer.currency, best.offer.shop)
+        return (history + entry).takeLast(Rules.HISTORY_MAX_ENTRIES)
+    }
+
+    /** Kierunek ostatniej zmiany najniższej ceny (jeśli nastąpiła w ostatnich dniach). */
+    fun trend(market: Market, history: List<HistoryEntry>, now: Long): Trend {
+        val entries = history.filter { it.market == market }
+        if (entries.size < 2) return Trend.NONE
+        val last = entries[entries.size - 1]
+        val prev = entries[entries.size - 2]
+        if (now - last.at > Rules.TREND_WINDOW_DAYS * Rules.DAY_MS) return Trend.NONE
+        val delta = last.pricePln - prev.pricePln
+        return when {
+            delta <= -0.5 -> Trend.DOWN
+            delta >= 0.5 -> Trend.UP
+            else -> Trend.NONE
+        }
+    }
+
+    // ---------------------------------------------------------------- status
+
+    fun indicator(state: AppState, now: Long): SyncIndicator {
+        val refreshing = state.refreshingSince
+        return when {
+            refreshing != null && now - refreshing in 0..Rules.REFRESH_FLAG_TTL_MS -> SyncIndicator.REFRESHING
+            state.lastAttemptAt == null && state.lastSuccessAt == null -> SyncIndicator.NONE
+            state.lastError != null -> SyncIndicator.WARNING
+            state.lastSuccessAt == null -> SyncIndicator.WARNING
+            now - state.lastSuccessAt > Rules.FRESH_HOURS * Rules.HOUR_MS -> SyncIndicator.WARNING
+            else -> SyncIndicator.OK
+        }
+    }
+
+    // ---------------------------------------------------------------- jeden przebieg synchronizacji
+
+    /**
+     * Wylicza nowy stan po próbie aktualizacji.
+     * @param feed sparsowany feed albo null (wtedy [feedError] opisuje błąd).
+     * @param fx świeżo pobrany kurs albo null (wtedy [fxError] opisuje błąd).
+     */
+    fun applySync(
+        prev: AppState,
+        feed: ParsedFeed?,
+        feedError: String?,
+        fx: FxRate?,
+        fxError: String?,
+        now: Long,
+    ): AppState {
+        val newFx = fx ?: prev.fx
+        val fxOk = isFxUsable(newFx, now)
+
+        var feedProblem: String? = when {
+            feed == null -> feedError ?: "nie udało się pobrać danych z serwera"
+            feed.generatedAt > now + 10 * 60_000L -> "feed ma datę z przyszłości – odrzucono"
+            now - feed.generatedAt > Rules.FEED_MAX_AGE_HOURS * Rules.HOUR_MS ->
+                "serwer nie aktualizuje cen od ponad ${Rules.FEED_MAX_AGE_HOURS} h"
+            else -> null
+        }
+        if (feedProblem == null && feed!!.product != Rules.PRODUCT_ID) {
+            feedProblem = "feed dotyczy innego produktu (${feed.product})"
+        }
+
+        val feedUsable = feedProblem == null
+        val offers = if (feedUsable) mergeOffers(prev.offers, feed!!, now)
+        else prev.offers.filter { now - it.checkedAt <= Rules.OFFER_MAX_AGE_HOURS * Rules.HOUR_MS }
+
+        val warnings = mutableListOf<String>()
+        if (fx == null && fxError != null && fxOk) warnings += "Kurs GBP/PLN: $fxError – użyto ostatniego poprawnego kursu."
+        if (feedUsable) {
+            feed!!.sources.filter { it.state == SourceState.ERROR }.forEach {
+                warnings += "${it.market.code} · ${it.shop}: ${it.message ?: "błąd źródła"} (zachowano ostatnią poprawną cenę, jeśli jest aktualna)"
+            }
+            if (feed.skipped.isNotEmpty()) warnings += "Pominięto ${feed.skipped.size} ofert(y) o błędnym formacie."
+        }
+
+        val error: String? = when {
+            !feedUsable -> feedProblem
+            !fxOk -> "brak aktualnego kursu GBP/PLN" + (fxError?.let { " ($it)" } ?: "") + " – cena UK ukryta"
+            else -> null
+        }
+
+        var history = prev.history
+        for (m in Market.entries) history = updateHistory(history, best(m, offers, newFx, now), now)
+
+        return prev.copy(
+            offers = offers,
+            sources = if (feedUsable) feed!!.sources else prev.sources,
+            fx = newFx,
+            history = history,
+            feedGeneratedAt = if (feedUsable) feed!!.generatedAt else prev.feedGeneratedAt,
+            lastSuccessAt = if (error == null) now else prev.lastSuccessAt,
+            lastAttemptAt = now,
+            lastError = error,
+            warnings = warnings,
+            refreshingSince = null,
+        )
+    }
+}

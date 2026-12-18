@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+: tło i tekst neutralny dopasowują się do palety tapety (Material You) -->
+    <color name="widget_bg">@android:color/system_neutral1_50</color>
+    <color name="widget_text_secondary">@android:color/system_neutral2_600</color>
+    <color name="deal_neutral">@android:color/system_neutral1_900</color>
+</resources>

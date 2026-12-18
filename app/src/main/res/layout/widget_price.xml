@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Dokładnie dwie linie: „🇬🇧 UK: 6 650 zł ▼" i „🇵🇱 PL: 6 499 zł".
+  Po prawej wąska kolumna z kropką statusu – jest jednocześnie przyciskiem ręcznego odświeżenia.
+  Wielkości tekstu ustawia WidgetRenderer na podstawie rzeczywistego rozmiaru widżetu.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="horizontal">
+
+    <LinearLayout
+        android:id="@+id/widget_content"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:paddingStart="12dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp">
+
+        <LinearLayout
+            android:id="@+id/row_uk"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/uk_label"
+                style="@style/WidgetLabel"
+                android:text="@string/widget_label_uk" />
+
+            <TextView
+                android:id="@+id/uk_price"
+                style="@style/WidgetAmount"
+                android:text="@string/widget_no_price" />
+
+            <TextView
+                android:id="@+id/uk_arrow"
+                style="@style/WidgetArrow"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/row_pl"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/pl_label"
+                style="@style/WidgetLabel"
+                android:text="@string/widget_label_pl" />
+
+            <TextView
+                android:id="@+id/pl_price"
+                style="@style/WidgetAmount"
+                android:text="@string/widget_no_price" />
+
+            <TextView
+                android:id="@+id/pl_arrow"
+                style="@style/WidgetArrow"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/refresh_area"
+        android:layout_width="24dp"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/widget_refresh">
+
+        <ImageView
+            android:id="@+id/sync_dot"
+            android:layout_width="7dp"
+            android:layout_height="7dp"
+            android:layout_gravity="center"
+            android:importantForAccessibility="no"
+            android:src="@drawable/dot_none" />
+    </FrameLayout>
+</LinearLayout>

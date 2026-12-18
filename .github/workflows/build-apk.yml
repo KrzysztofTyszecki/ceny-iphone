@@ -1,0 +1,97 @@
+# Buduje APK na serwerach GitHuba (bez Android Studio) i publikuje go w zakładce Releases.
+# Uruchamia się po każdej zmianie w kodzie aplikacji i na żądanie (Actions → build-apk → Run workflow).
+# Adres feedu (GitHub Pages tego repozytorium) jest wpisywany do aplikacji automatycznie.
+name: build-apk
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "*.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/build-apk.yml"
+
+permissions:
+  contents: write   # publikacja w Releases
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Podpis: kolejne wersje muszą mieć ten sam klucz, żeby instalowały się jako aktualizacja (bez utraty danych).
+      # 1) Jeśli ustawisz sekrety SIGNING_* – używany jest Twój klucz.
+      # 2) Jeśli nie – workflow sam tworzy klucz „sideload" i trzyma go w cache repozytorium
+      #    (cache podtrzymuje workflow price-feed, który działa 2× dziennie).
+      - name: Klucz podpisu z sekretów (opcjonalnie)
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
+            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "SIGNING_STORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "USING_SECRET_KEY=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Klucz „sideload" z cache
+        id: sideload-cache
+        if: env.USING_SECRET_KEY != '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ceny-iphone/sideload.jks
+          key: ceny-iphone-signing-v1
+
+      - name: Utwórz klucz „sideload" (tylko za pierwszym razem)
+        if: env.USING_SECRET_KEY != '1' && steps.sideload-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.ceny-iphone
+          keytool -genkeypair -keystore ~/.ceny-iphone/sideload.jks -storetype PKCS12 \
+            -storepass ceny-iphone-sideload -keypass ceny-iphone-sideload -alias ceny-iphone \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Ceny iPhone, O=Prywatne, C=PL"
+
+      - name: Zapisz klucz „sideload" w cache
+        if: env.USING_SECRET_KEY != '1' && steps.sideload-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ceny-iphone/sideload.jks
+          key: ceny-iphone-signing-v1
+
+      - name: Testy i budowa APK
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD || 'ceny-iphone-sideload' }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS || 'ceny-iphone' }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD || 'ceny-iphone-sideload' }}
+        run: |
+          if [ -z "${SIGNING_STORE_FILE:-}" ]; then export SIGNING_STORE_FILE="$HOME/.ceny-iphone/sideload.jks"; fi
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          REPO="${GITHUB_REPOSITORY#*/}"
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease \
+            -PpriceFeedUrl="https://${OWNER}.github.io/${REPO}/prices.json"
+
+      - name: Opublikuj APK w zakładce Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="1.0.${GITHUB_RUN_NUMBER}"
+          FILE="CenyiPhone-${VERSION}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$FILE"
+          gh release create "apk-${GITHUB_RUN_NUMBER}" "$FILE" --latest \
+            --title "Ceny iPhone ${VERSION}" \
+            --notes "Instalacja: otwórz tę stronę na telefonie, pobierz ${FILE} i otwórz plik (zezwól na instalację z tego źródła). Nowsza wersja instaluje się na poprzednią bez utraty danych. Feed cen: https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/prices.json"

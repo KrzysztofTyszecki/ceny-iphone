@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Widżet – motyw jasny (Android 10–11; od Androida 12 tło i tekst neutralny biorą kolory systemowe z values-v31) -->
+    <color name="widget_bg">#F4F4F7</color>
+    <color name="widget_text_secondary">#5C5F66</color>
+
+    <!-- Poziomy ceny (dyskretne, semantyczne) -->
+    <color name="deal_neutral">#1B1C1F</color>
+    <color name="deal_good">#3E8E4C</color>
+    <color name="deal_very_good">#00873A</color>
+    <color name="deal_excellent">#B35900</color>
+
+    <!-- Strzałki zmian ceny: spadek = korzystnie (zielony), wzrost = czerwony -->
+    <color name="trend_down">#2E7D32</color>
+    <color name="trend_up">#C62828</color>
+
+    <!-- Kropka statusu -->
+    <color name="dot_ok">#34A853</color>
+    <color name="dot_warn">#F9AB00</color>
+    <color name="dot_busy">#4285F4</color>
+    <color name="dot_none">#9AA0A6</color>
+
+    <color name="ic_launcher_background">#1E6B3A</color>
+</resources>
