@@ -54,7 +54,7 @@ class DeviceFetcher(private val networkProblem: () -> String? = { null }) {
 
     private sealed interface RobotsDecision {
         data class Allowed(val rules: RobotsRules) : RobotsDecision
-        data class Blocked(val reason: String, val offline: Boolean = false) : RobotsDecision
+        data class Blocked(val reason: String, val offline: Boolean = false, val refusal: Boolean = false) : RobotsDecision
     }
 
     /** Wynik jednego sklepu w jednym wariancie: status albo „nie sprawdzono" (brak internetu). */
@@ -110,6 +110,7 @@ class DeviceFetcher(private val networkProblem: () -> String? = { null }) {
         val raws = mutableListOf<RawOffer>()
         val errors = mutableListOf<String>()
         var offlineFailures = 0
+        var refusals = 0 // sklep odmówił: 401/403/429 albo zakaz w robots.txt
         for (url in shop.urls) {
             if (System.currentTimeMillis() > deadline) {
                 errors += "przekroczono limit czasu odświeżania"
@@ -122,6 +123,7 @@ class DeviceFetcher(private val networkProblem: () -> String? = { null }) {
             }
             val refusal = refused[uri.host]
             if (refusal != null) {
+                refusals++
                 errors += refusal
                 continue
             }
@@ -131,12 +133,15 @@ class DeviceFetcher(private val networkProblem: () -> String? = { null }) {
                 if (decision.offline) {
                     robots.remove(origin) // brak internetu to nie odpowiedź sklepu – spróbujemy ponownie
                     offlineFailures++
+                } else if (decision.refusal) {
+                    refusals++
                 }
                 errors += decision.reason
                 continue
             }
             val path = (uri.rawPath ?: "/").ifEmpty { "/" } + (uri.rawQuery?.let { "?$it" } ?: "")
             if (decision is RobotsDecision.Allowed && !decision.rules.allows(path)) {
+                refusals++
                 errors += "robots.txt sklepu nie pozwala automatom pobierać tej strony"
                 continue
             }
@@ -158,7 +163,10 @@ class DeviceFetcher(private val networkProblem: () -> String? = { null }) {
                 } else {
                     SyncRepository.describe(e)
                 }
-                if (e is HttpException && e.code in REFUSAL_CODES) refused[uri.host] = message
+                if (e is HttpException && e.code in REFUSAL_CODES) {
+                    refused[uri.host] = message
+                    refusals++
+                }
                 if (Offline.isOffline(e)) offlineFailures++
                 errors += message
                 continue
@@ -184,7 +192,10 @@ class DeviceFetcher(private val networkProblem: () -> String? = { null }) {
                 startedAt, 0,
             )
             else -> SourceStatus(
-                shop.name, shop.market, SourceState.ERROR, DEVICE_METHOD,
+                // same odmowy sklepu (ew. z brakiem sieci) = „sklep blokuje odczyt", szary status zamiast błędu
+                shop.name, shop.market,
+                if (refusals > 0 && refusals + offlineFailures == shop.urls.size) SourceState.BLOCKED else SourceState.ERROR,
+                DEVICE_METHOD,
                 errors.groupingBy { it }.eachCount().entries.joinToString("; ") { if (it.value > 1) "${it.key} (×${it.value})" else it.key },
                 startedAt, 0,
             )
@@ -208,6 +219,7 @@ class DeviceFetcher(private val networkProblem: () -> String? = { null }) {
             RobotsDecision.Blocked(
                 "robots.txt chwilowo nieosiągalny (${SyncRepository.describe(e ?: Exception("błąd"))}) – ponowię przy następnym odświeżeniu",
                 offline = Offline.isOffline(e),
+                refusal = e is HttpException && e.code == 429,
             )
         }
     }

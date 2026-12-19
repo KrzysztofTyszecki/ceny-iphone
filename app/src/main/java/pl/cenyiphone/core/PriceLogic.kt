@@ -104,7 +104,7 @@ object PriceLogic {
      */
     fun mergeOffers(previous: List<Offer>, feed: ParsedFeed, now: Long): List<Offer> {
         val refreshed = HashSet<String>()
-        feed.sources.filter { it.state != SourceState.ERROR }.forEach { refreshed += it.shopKey }
+        feed.sources.filter { !it.state.failed }.forEach { refreshed += it.shopKey }
         feed.offers.forEach { refreshed += it.shopKey }
         val kept = previous.filter { it.shopKey !in refreshed }
         return (kept + feed.offers).filter { now - it.checkedAt <= Rules.OFFER_MAX_AGE_HOURS * Rules.HOUR_MS }
@@ -285,7 +285,7 @@ object PriceLogic {
         val merged = server.map { s ->
             val d = byKey[s.shopKey]
             when {
-                d != null && d.state == SourceState.ERROR ->
+                d != null && d.state.failed ->
                     d.copy(message = "serwer: ${s.message ?: "błąd"}; telefon: ${d.message ?: "błąd"}")
                 d != null -> d
                 s.state != SourceState.ERROR -> s
@@ -297,7 +297,7 @@ object PriceLogic {
                     }
                     val reason = device?.notChecked?.get(s.shopKey)
                     when {
-                        lastPhone != null && lastPhone.state != SourceState.ERROR -> lastPhone
+                        lastPhone != null && !lastPhone.state.failed -> lastPhone
                         reason != null -> s.copy(message = "serwer: ${s.message ?: "błąd"}; telefon: nie sprawdzono – $reason")
                         lastPhone != null -> lastPhone
                         else -> s

@@ -22,7 +22,7 @@ object DevicePlan {
                 ?: shop.serverStatus
             if (server != null && server != SourceState.ERROR) return@filter false
             val phone = previous.firstOrNull { it.shopKey == shop.shopKey && it.method == DEVICE_METHOD }
-            val freshOk = phone != null && phone.state != SourceState.ERROR && phone.checkedAt != null &&
+            val freshOk = phone != null && !phone.state.failed && phone.checkedAt != null &&
                 now - phone.checkedAt in 0 until minAge
             !freshOk
         }

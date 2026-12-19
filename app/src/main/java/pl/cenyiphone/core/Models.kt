@@ -58,7 +58,13 @@ data class Offer(
 fun shopKey(market: Market, shop: String): String = market.code + ":" + shop.trim().lowercase()
 
 enum class SourceState(val code: String) {
-    OK("ok"), NO_MATCH("no_match"), ERROR("error"), DISABLED("disabled");
+    OK("ok"), NO_MATCH("no_match"), ERROR("error"), DISABLED("disabled"),
+
+    /** Sklep sam odmawia automatom (HTTP 401/403/429 albo zakaz w robots.txt) – to nie awaria, tylko jego decyzja. */
+    BLOCKED("blocked");
+
+    /** Tym razem bez ceny ze sklepu – zostaje ostatnia poprawna (maks. 72 h). */
+    val failed: Boolean get() = this == ERROR || this == BLOCKED
 
     companion object {
         fun fromCode(code: String?): SourceState =

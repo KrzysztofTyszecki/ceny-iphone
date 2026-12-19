@@ -326,11 +326,17 @@ private fun SourcesCard(sources: List<SourceStatus>) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val ok = sources.count { it.state == SourceState.OK }
     val problems = sources.count { it.state == SourceState.ERROR || it.state == SourceState.NO_MATCH }
+    val blocked = sources.count { it.state == SourceState.BLOCKED }
     val off = sources.count { it.state == SourceState.DISABLED }
     SectionCard {
         ExpandHeader(
             title = "Źródła cen",
-            summary = if (sources.isEmpty()) "brak danych" else "✓ $ok · ! $problems · – $off",
+            summary = if (sources.isEmpty()) "brak danych" else buildString {
+                append("✓ $ok")
+                if (problems > 0) append(" · ! $problems")
+                if (blocked > 0) append(" · ⊘ $blocked")
+                if (off > 0) append(" · – $off")
+            },
             expanded = expanded,
             onToggle = { expanded = !expanded },
             titleStyle = MaterialTheme.typography.titleMedium,
@@ -352,6 +358,7 @@ private fun SourceRow(src: SourceStatus) {
         SourceState.NO_MATCH -> "○" to "brak pasującej oferty"
         SourceState.ERROR -> "!" to "błąd"
         SourceState.DISABLED -> "–" to "wyłączone"
+        SourceState.BLOCKED -> "⊘" to "sklep blokuje odczyt"
     }
     Column(
         Modifier
@@ -380,6 +387,13 @@ private fun SourceRow(src: SourceStatus) {
                 src.checkedAt?.let { DetailLine("Sprawdzono", Format.dateTime(it)) }
                 if (src.state == SourceState.OK) DetailLine("Oferty", "${src.offerCount}")
                 src.message?.let { DetailLine("Szczegóły", it) }
+                if (src.state == SourceState.BLOCKED) {
+                    DetailLine(
+                        "Co to znaczy",
+                        "sklep odmawia odczytu automatom; telefon próbuje przy każdym odświeżeniu, a cena pojawi się, " +
+                            "gdy sklep ją przepuści. Do tego czasu zostaje ostatnia poprawna cena (maks. ${Rules.OFFER_MAX_AGE_HOURS} h).",
+                    )
+                }
                 if (src.state == SourceState.ERROR) {
                     DetailLine("Skutek", "zachowano ostatnią poprawną cenę tego sklepu (maks. ${Rules.OFFER_MAX_AGE_HOURS} h)")
                 }
