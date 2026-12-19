@@ -289,14 +289,20 @@ object PriceLogic {
                     d.copy(message = "serwer: ${s.message ?: "błąd"}; telefon: ${d.message ?: "błąd"}")
                 d != null -> d
                 s.state != SourceState.ERROR -> s
-                // Telefon tym razem nie sprawdzał sklepu (odstęp czasu albo brak internetu):
-                // zostaje ostatni udany odczyt z telefonu, jeśli ma najwyżej 72 h.
-                else -> previous.firstOrNull {
-                    it.shopKey == s.shopKey && it.method == DEVICE_METHOD && it.state != SourceState.ERROR &&
-                        it.checkedAt != null && now - it.checkedAt <= maxAge
-                } ?: device?.notChecked?.get(s.shopKey)?.let { reason ->
-                    s.copy(message = "serwer: ${s.message ?: "błąd"}; telefon: nie sprawdzono – $reason")
-                } ?: s
+                // Telefon tym razem nie sprawdzał sklepu (odstęp czasu albo brak internetu): zostaje ostatni wynik
+                // telefonu z najwyżej 72 h – udany (z ceną) albo błąd z jego opisem i godziną, żeby było widać, co się stało.
+                else -> {
+                    val lastPhone = previous.firstOrNull {
+                        it.shopKey == s.shopKey && it.method == DEVICE_METHOD && it.checkedAt != null && now - it.checkedAt <= maxAge
+                    }
+                    val reason = device?.notChecked?.get(s.shopKey)
+                    when {
+                        lastPhone != null && lastPhone.state != SourceState.ERROR -> lastPhone
+                        reason != null -> s.copy(message = "serwer: ${s.message ?: "błąd"}; telefon: nie sprawdzono – $reason")
+                        lastPhone != null -> lastPhone
+                        else -> s
+                    }
+                }
             }
         }
         return merged + (device?.sources ?: emptyList()).filter { d -> server.none { it.shopKey == d.shopKey } }

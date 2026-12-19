@@ -29,6 +29,8 @@ object Http {
         accept: String = "application/json",
         maxBytes: Long = 4L * 1024 * 1024,
         headers: Map<String, String> = emptyMap(),
+        /** Limit całego zapytania (domyślnie jak w kliencie: 40 s). */
+        timeoutSeconds: Long? = null,
     ): String =
         withContext(Dispatchers.IO) {
             val builder = Request.Builder()
@@ -38,7 +40,9 @@ object Http {
                 .header("Cache-Control", "no-cache")
             headers.forEach { (k, v) -> builder.header(k, v) }
             val request = builder.build()
-            client.newCall(request).execute().use { response ->
+            val call = client.newCall(request)
+            timeoutSeconds?.let { call.timeout().timeout(it, TimeUnit.SECONDS) }
+            call.execute().use { response ->
                 if (!response.isSuccessful) throw HttpException(response.code)
                 val body = response.body ?: throw IOException("pusta odpowiedź")
                 if (body.contentLength() > maxBytes) throw IOException("odpowiedź większa niż ${maxBytes / 1024} KB")

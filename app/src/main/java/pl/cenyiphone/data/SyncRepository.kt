@@ -12,6 +12,7 @@ import pl.cenyiphone.core.AppState
 import pl.cenyiphone.core.DEVICE_METHOD
 import pl.cenyiphone.core.DeviceBatch
 import pl.cenyiphone.core.DeviceConfig
+import pl.cenyiphone.core.DevicePlan
 import pl.cenyiphone.core.FeedFormatException
 import pl.cenyiphone.core.FxFormatException
 import pl.cenyiphone.core.Market
@@ -25,6 +26,7 @@ import pl.cenyiphone.widget.WidgetUpdater
 import pl.cenyiphone.work.Notifications
 import pl.cenyiphone.work.SyncScheduler
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.coroutines.cancellation.CancellationException
@@ -126,30 +128,21 @@ object SyncRepository {
     private suspend fun runDevice(context: Context, prev: AppState, feeds: Map<String, Result<ParsedFeed>>, manual: Boolean): Map<String, DeviceBatch> {
         val now = System.currentTimeMillis()
         val deadline = now + if (manual) DEVICE_BUDGET_MANUAL_MS else DEVICE_BUDGET_AUTO_MS
-        val minInterval = if (manual) Rules.DEVICE_MANUAL_INTERVAL_MINUTES * 60_000L else Rules.DEVICE_AUTO_INTERVAL_HOURS * Rules.HOUR_MS
-        // Jeden „odczytywacz" na cały przebieg: wspólne robots.txt, tempo i pamięć odmów dla obu wariantów.
-        val fetcher = DeviceFetcher(networkProblem = { NetworkStatus.problem(context) })
-        val out = LinkedHashMap<String, DeviceBatch>()
-        for (spec in Products.ALL) { // najpierw 256 GB (widżet)
+        val jobs = Products.ALL.mapNotNull { spec -> // najpierw 256 GB (widżet)
             val data = prev.product(spec.id)
             val feed = feeds[spec.id]?.getOrNull()?.takeIf { it.product == spec.id }
-            val config = DeviceConfig.parse(feed?.deviceJson ?: data.deviceConfigJson) ?: continue
-            if (config.product.storageGb != spec.storageGb) continue
-            val last = data.deviceLastRun
-            if (last != null && now - last in 0 until minInterval) continue
-            val statuses = feed?.sources ?: data.sources
-            val shops = config.shops.filter { shop ->
-                val server = statuses.firstOrNull { it.shopKey == shop.shopKey && it.method != DEVICE_METHOD }?.state ?: shop.serverStatus
-                server == null || server == SourceState.ERROR
-            }
-            if (shops.isEmpty()) continue
-            out[spec.id] = fetcher.run(config.product, shops, deadline)
+            val config = DeviceConfig.parse(feed?.deviceJson ?: data.deviceConfigJson) ?: return@mapNotNull null
+            if (config.product.storageGb != spec.storageGb) return@mapNotNull null
+            val shops = DevicePlan.shopsToRead(config, feed?.sources ?: data.sources, data.sources, now, manual)
+            if (shops.isEmpty()) null else DeviceJob(spec.id, config.product, shops)
         }
-        return out
+        if (jobs.isEmpty()) return emptyMap()
+        // Jeden „odczytywacz" na cały przebieg: wspólne robots.txt, tempo i pamięć odmów dla obu wariantów.
+        return DeviceFetcher(networkProblem = { NetworkStatus.problem(context) }).runAll(jobs, deadline)
     }
 
     /** Odczyt stron przez telefon nie może przeciągać odświeżania (praca „expedited" ma ograniczony czas). */
-    private const val DEVICE_BUDGET_MANUAL_MS = 150_000L
+    private const val DEVICE_BUDGET_MANUAL_MS = 240_000L
     private const val DEVICE_BUDGET_AUTO_MS = 300_000L
 
     fun describe(e: Throwable): String = when (e) {
@@ -160,6 +153,7 @@ object SyncRepository {
         }
         is UnknownHostException -> "brak połączenia z internetem w telefonie"
         is SocketTimeoutException -> "przekroczono czas oczekiwania na odpowiedź"
+        is InterruptedIOException -> "pobieranie trwało zbyt długo (wolny internet?)"
         is FeedFormatException -> "błędny format danych: ${e.message}"
         is FxFormatException -> e.message ?: "błędny format kursu"
         is IOException -> e.message ?: "błąd sieci"

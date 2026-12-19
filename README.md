@@ -88,8 +88,10 @@ Kurs walut telefon pobiera sam, bezpośrednio z oficjalnego API NBP (tabela A, k
 
 **Odczyt z telefonu.** Część sklepów (np. Currys, x-kom, RTV Euro AGD) blokuje ruch z serwerów GitHuba. Dla każdego sklepu,
 którego serwer nie mógł odczytać (status „błąd"), aplikacja sama pobiera jego strony produktów przez sieć telefonu –
-najwyżej co ~12 h automatycznie (po ręcznym odświeżeniu co 30 min), z robots.txt, uczciwym User-Agentem i 3-sekundowymi
-przerwami; strony są kompresowane, więc to zwykle kilkaset KB na stronę. Lista sklepów i adresów przychodzi z serwera
+sklep z udanym odczytem najwyżej co ~11 h automatycznie (po ręcznym odświeżeniu co 30 min), a sklep, którego poprzedni
+odczyt się nie udał – przy każdym odświeżeniu. Różne sklepy czyta równolegle, do jednego sklepu wysyła zapytania po kolei
+z robots.txt, uczciwym User-Agentem i 3-sekundowymi przerwami. Ostatni wynik telefonu (cena albo błąd z opisem i godziną)
+zostaje widoczny przy sklepie do następnego odczytu; strony są kompresowane, więc to zwykle kilkaset KB na stronę. Lista sklepów i adresów przychodzi z serwera
 (sekcja `device` w `prices.json`, budowana z `config.toml`), więc dodanie adresu nie wymaga nowego APK. Te same reguły
 (nowy, SIM-free, bez umowy, sprzedawca = sklep) sprawdza kod `core/Matching.kt`. Funkcję można wyłączyć w ⚙.
 W zestawieniu takie ceny mają źródło „strona produktu – odczyt z telefonu".
@@ -228,7 +230,7 @@ oferty, historię zmian cen, status każdego źródła oraz datę ostatniego spr
 
 * **APK nie zostało zbudowane w środowisku, w którym powstał projekt** (brak Android SDK i dostępu do repozytoriów Maven).
   Logika rdzenia (`core/`: walidacja, scalanie, progi, parsery feedu i kursów, formatowanie, rozmiary widżetu) została
-  skompilowana kompilatorem Kotlina i przechodzi 52 testy jednostkowe; serwer przechodzi 27 testów na danych syntetycznych.
+  skompilowana kompilatorem Kotlina i przechodzi 55 testów jednostkowych; serwer przechodzi 27 testów na danych syntetycznych.
   Warstwa Androida (widżet, WorkManager, DataStore, Compose) była starannie przejrzana, ale pierwszą kompilację zrobi
   workflow `build-apk` na GitHubie (albo Android Studio) – jeśli coś się nie skompiluje, log wskaże dokładne miejsce.
 * **Ceny ze stron sklepów nie były sprawdzone na żywo** z tego samego powodu – pierwszy przebieg w GitHub Actions pokaże w logu,

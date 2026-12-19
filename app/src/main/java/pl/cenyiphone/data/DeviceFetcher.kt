@@ -1,6 +1,11 @@
 package pl.cenyiphone.data
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import pl.cenyiphone.core.DEVICE_METHOD
 import pl.cenyiphone.core.DeviceBatch
 import pl.cenyiphone.core.DeviceShop
@@ -16,14 +21,17 @@ import pl.cenyiphone.core.SourceState
 import pl.cenyiphone.core.SourceStatus
 import pl.cenyiphone.core.StructuredData
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
+
+/** Sklepy jednego wariantu (256 / 512 GB) do odczytania przez telefon. */
+data class DeviceJob(val variantId: String, val product: ProductRules, val shops: List<DeviceShop>)
 
 /**
  * Odczyt stron produktów bezpośrednio z telefonu – dla sklepów, które blokują serwer (GitHub).
- * Uprzejmie: respektuje robots.txt, przedstawia się uczciwym User-Agentem, odpytuje strony po kolei
- * z kilkusekundową przerwą i najwyżej co kilka godzin (patrz Rules.DEVICE_*_INTERVAL_*).
- * OkHttp pobiera strony skompresowane (gzip) – typowo kilkaset KB na stronę.
- */
-/**
+ * Uprzejmie: respektuje robots.txt, przedstawia się uczciwym User-Agentem, do jednego sklepu wysyła zapytania
+ * po kolei z kilkusekundową przerwą. Różne sklepy są czytane równolegle (każdy to inny serwer), więc cały odczyt
+ * trwa mniej więcej tyle, co najwolniejszy sklep – ważne przy wolnym internecie (roaming).
+ *
  * @param networkProblem sprawdza, czy aplikacja ma teraz internet (null = ma); bez internetu sklep jest
  *   oznaczany jako „nie sprawdzono", a nie jako błąd sklepu.
  */
@@ -33,128 +41,155 @@ class DeviceFetcher(private val networkProblem: () -> String? = { null }) {
         const val AGENT_TOKEN = "cenyiphone"
         const val PAUSE_MS = 3_000L
         const val MAX_PAGE_BYTES = 6L * 1024 * 1024
+        /** Strona sklepu przez wolny mobilny internet może pobierać się długo – osobny, dłuższy limit niż dla API. */
+        const val PAGE_TIMEOUT_SECONDS = 90L
+        const val PARALLEL_SHOPS = 4
     }
 
-    // Stan jednego przebiegu (wspólny dla wariantów 256 / 512 GB).
-    private val robots = HashMap<String, RobotsDecision>()
-    private val lastHit = HashMap<String, Long>()
+    // Stan jednego przebiegu. Każdym sklepem (serwerem) zajmuje się jedna korutyna, więc klucze się nie przeplatają.
+    private val robots = ConcurrentHashMap<String, RobotsDecision>()
+    private val lastHit = ConcurrentHashMap<String, Long>()
     /** Host, który odmówił (401/403/429) – w tym przebiegu nie wysyłamy do niego kolejnych zapytań. */
-    private val refused = HashMap<String, String>()
+    private val refused = ConcurrentHashMap<String, String>()
 
     private sealed interface RobotsDecision {
         data class Allowed(val rules: RobotsRules) : RobotsDecision
         data class Blocked(val reason: String, val offline: Boolean = false) : RobotsDecision
     }
 
-    suspend fun run(product: ProductRules, shops: List<DeviceShop>, deadline: Long): DeviceBatch {
-        val startedAt = System.currentTimeMillis()
-        val offers = mutableListOf<Offer>()
-        val sources = mutableListOf<SourceStatus>()
-        val notChecked = LinkedHashMap<String, String>()
+    /** Wynik jednego sklepu w jednym wariancie: status albo „nie sprawdzono" (brak internetu). */
+    private class ShopResult(
+        val variantId: String,
+        val shopKey: String,
+        val offers: List<Offer>,
+        val status: SourceStatus?,
+        val notChecked: String?,
+    )
 
-        for (shop in shops) {
-            val problem = networkProblem()
-            if (problem != null) {
-                notChecked[shop.shopKey] = problem
-                continue
-            }
-            checkShop(shop, product, deadline, startedAt, offers, sources, notChecked)
+    /** Odczyt wszystkich wariantów naraz: sklep po sklepie równolegle, w sklepie najpierw 256 GB, potem 512 GB. */
+    suspend fun runAll(jobs: List<DeviceJob>, deadline: Long): Map<String, DeviceBatch> {
+        val startedAt = System.currentTimeMillis()
+        val byShop = LinkedHashMap<String, MutableList<Pair<DeviceJob, DeviceShop>>>()
+        for (job in jobs) for (shop in job.shops) byShop.getOrPut(shop.shopKey) { mutableListOf() } += job to shop
+
+        val permits = Semaphore(PARALLEL_SHOPS)
+        val results: List<ShopResult> = coroutineScope {
+            byShop.values.map { tasks ->
+                async {
+                    permits.withPermit {
+                        tasks.map { (job, shop) -> checkShop(job.variantId, shop, job.product, deadline, startedAt) }
+                    }
+                }
+            }.awaitAll().flatten()
         }
-        return DeviceBatch(offers, sources, startedAt, notChecked)
+
+        return jobs.associate { job ->
+            val mine = results.filter { it.variantId == job.variantId }
+            job.variantId to DeviceBatch(
+                offers = mine.flatMap { it.offers },
+                sources = mine.mapNotNull { it.status },
+                ranAt = startedAt,
+                notChecked = mine.filter { it.notChecked != null }.associate { it.shopKey to it.notChecked!! },
+            )
+        }
     }
 
+    /** Jeden wariant (zgodność wsteczna, testy). */
+    suspend fun run(product: ProductRules, shops: List<DeviceShop>, deadline: Long): DeviceBatch =
+        runAll(listOf(DeviceJob("single", product, shops)), deadline).getValue("single")
+
     private suspend fun checkShop(
+        variantId: String,
         shop: DeviceShop,
         product: ProductRules,
         deadline: Long,
         startedAt: Long,
-        offers: MutableList<Offer>,
-        sources: MutableList<SourceStatus>,
-        notChecked: MutableMap<String, String>,
-    ) {
-            val raws = mutableListOf<RawOffer>()
-            val errors = mutableListOf<String>()
-            var offlineFailures = 0
-            for (url in shop.urls) {
-                if (System.currentTimeMillis() > deadline) {
-                    errors += "przekroczono limit czasu odświeżania"
-                    break
-                }
-                val uri = runCatching { URI(url) }.getOrNull()
-                if (uri?.host == null) {
-                    errors += "błędny adres"
-                    continue
-                }
-                val refusal = refused[uri.host]
-                if (refusal != null) {
-                    errors += refusal
-                    continue
-                }
-                val origin = "${uri.scheme}://${uri.host}"
-                val decision = robots.getOrPut(origin) { loadRobots(origin) }
-                if (decision is RobotsDecision.Blocked) {
-                    if (decision.offline) {
-                        robots.remove(origin) // brak internetu to nie odpowiedź sklepu – spróbujemy ponownie
-                        offlineFailures++
-                    }
-                    errors += decision.reason
-                    continue
-                }
-                val path = (uri.rawPath ?: "/").ifEmpty { "/" } + (uri.rawQuery?.let { "?$it" } ?: "")
-                if (decision is RobotsDecision.Allowed && !decision.rules.allows(path)) {
-                    errors += "robots.txt sklepu nie pozwala automatom pobierać tej strony"
-                    continue
-                }
-                politeWait(uri.host)
-                val html = attempt {
-                    Http.getText(
-                        url,
-                        accept = "text/html,application/xhtml+xml",
-                        maxBytes = MAX_PAGE_BYTES,
-                        headers = mapOf("Accept-Language" to if (shop.market == Market.PL) "pl-PL,pl;q=0.9" else "en-GB,en;q=0.9"),
-                    )
-                }
-                val text = html.getOrNull()
-                if (text == null) {
-                    val e = html.exceptionOrNull() ?: Exception("błąd")
-                    val message = if (e is HttpException && e.code in REFUSAL_CODES) {
-                        "sklep odmówił dostępu (HTTP ${e.code}) – ponowię przy następnym odświeżeniu"
-                    } else {
-                        SyncRepository.describe(e)
-                    }
-                    if (e is HttpException && e.code in REFUSAL_CODES) refused[uri.host] = message
-                    if (Offline.isOffline(e)) offlineFailures++
-                    errors += message
-                    continue
-                }
-                val parsed = StructuredData.parse(text, url)
-                if (parsed.isEmpty()) errors += "brak danych o cenie na stronie (zmiana strony lub blokada)"
-                raws += parsed
-            }
+    ): ShopResult {
+        networkProblem()?.let { return ShopResult(variantId, shop.shopKey, emptyList(), null, it) }
 
-            // Żadna strona nie dała się pobrać, bo telefon nie miał internetu → sklep nie był sprawdzony (to nie błąd sklepu).
-            if (raws.isEmpty() && shop.urls.isNotEmpty() && offlineFailures == shop.urls.size) {
-                notChecked[shop.shopKey] = networkProblem() ?: "brak internetu w telefonie podczas odczytu"
-                return
+        val raws = mutableListOf<RawOffer>()
+        val errors = mutableListOf<String>()
+        var offlineFailures = 0
+        for (url in shop.urls) {
+            if (System.currentTimeMillis() > deadline) {
+                errors += "przekroczono limit czasu odświeżania"
+                break
             }
-
-            val evaluated = Matching.evaluateAll(raws, shop, product, System.currentTimeMillis())
-            offers += evaluated.offers
-            sources += when {
-                evaluated.offers.isNotEmpty() ->
-                    SourceStatus(shop.name, shop.market, SourceState.OK, DEVICE_METHOD, null, startedAt, evaluated.offers.size)
-                raws.isNotEmpty() -> SourceStatus(
-                    shop.name, shop.market, SourceState.NO_MATCH, DEVICE_METHOD,
-                    "telefon: brak oferty spełniającej kryteria (" +
-                        evaluated.rejected.entries.sortedByDescending { it.value }.take(3).joinToString { "${it.key} ×${it.value}" } + ")",
-                    startedAt, 0,
-                )
-                else -> SourceStatus(
-                    shop.name, shop.market, SourceState.ERROR, DEVICE_METHOD,
-                    errors.groupingBy { it }.eachCount().entries.joinToString("; ") { if (it.value > 1) "${it.key} (×${it.value})" else it.key },
-                    startedAt, 0,
+            val uri = runCatching { URI(url) }.getOrNull()
+            if (uri?.host == null) {
+                errors += "błędny adres"
+                continue
+            }
+            val refusal = refused[uri.host]
+            if (refusal != null) {
+                errors += refusal
+                continue
+            }
+            val origin = "${uri.scheme}://${uri.host}"
+            val decision = robots[origin] ?: loadRobots(origin).also { robots[origin] = it }
+            if (decision is RobotsDecision.Blocked) {
+                if (decision.offline) {
+                    robots.remove(origin) // brak internetu to nie odpowiedź sklepu – spróbujemy ponownie
+                    offlineFailures++
+                }
+                errors += decision.reason
+                continue
+            }
+            val path = (uri.rawPath ?: "/").ifEmpty { "/" } + (uri.rawQuery?.let { "?$it" } ?: "")
+            if (decision is RobotsDecision.Allowed && !decision.rules.allows(path)) {
+                errors += "robots.txt sklepu nie pozwala automatom pobierać tej strony"
+                continue
+            }
+            politeWait(uri.host)
+            val html = attempt {
+                Http.getText(
+                    url,
+                    accept = "text/html,application/xhtml+xml",
+                    maxBytes = MAX_PAGE_BYTES,
+                    headers = mapOf("Accept-Language" to if (shop.market == Market.PL) "pl-PL,pl;q=0.9" else "en-GB,en;q=0.9"),
+                    timeoutSeconds = PAGE_TIMEOUT_SECONDS,
                 )
             }
+            val text = html.getOrNull()
+            if (text == null) {
+                val e = html.exceptionOrNull() ?: Exception("błąd")
+                val message = if (e is HttpException && e.code in REFUSAL_CODES) {
+                    "sklep odmówił dostępu (HTTP ${e.code}) – ponowię przy następnym odświeżeniu"
+                } else {
+                    SyncRepository.describe(e)
+                }
+                if (e is HttpException && e.code in REFUSAL_CODES) refused[uri.host] = message
+                if (Offline.isOffline(e)) offlineFailures++
+                errors += message
+                continue
+            }
+            val parsed = StructuredData.parse(text, url)
+            if (parsed.isEmpty()) errors += "brak danych o cenie na stronie (zmiana strony lub blokada)"
+            raws += parsed
+        }
+
+        // Żadna strona nie dała się pobrać, bo telefon nie miał internetu → sklep nie był sprawdzony (to nie błąd sklepu).
+        if (raws.isEmpty() && shop.urls.isNotEmpty() && offlineFailures == shop.urls.size) {
+            return ShopResult(variantId, shop.shopKey, emptyList(), null, networkProblem() ?: "brak internetu w telefonie podczas odczytu")
+        }
+
+        val evaluated = Matching.evaluateAll(raws, shop, product, System.currentTimeMillis())
+        val status = when {
+            evaluated.offers.isNotEmpty() ->
+                SourceStatus(shop.name, shop.market, SourceState.OK, DEVICE_METHOD, null, startedAt, evaluated.offers.size)
+            raws.isNotEmpty() -> SourceStatus(
+                shop.name, shop.market, SourceState.NO_MATCH, DEVICE_METHOD,
+                "telefon: brak oferty spełniającej kryteria (" +
+                    evaluated.rejected.entries.sortedByDescending { it.value }.take(3).joinToString { "${it.key} ×${it.value}" } + ")",
+                startedAt, 0,
+            )
+            else -> SourceStatus(
+                shop.name, shop.market, SourceState.ERROR, DEVICE_METHOD,
+                errors.groupingBy { it }.eachCount().entries.joinToString("; ") { if (it.value > 1) "${it.key} (×${it.value})" else it.key },
+                startedAt, 0,
+            )
+        }
+        return ShopResult(variantId, shop.shopKey, evaluated.offers, status, null)
     }
 
     /**
