@@ -17,6 +17,7 @@ import pl.cenyiphone.core.DealLevel
 import pl.cenyiphone.core.Format
 import pl.cenyiphone.core.Market
 import pl.cenyiphone.core.PriceLogic
+import pl.cenyiphone.core.Products
 import pl.cenyiphone.core.SyncIndicator
 import pl.cenyiphone.core.Trend
 import pl.cenyiphone.core.WidgetSizing
@@ -92,7 +93,7 @@ object WidgetRenderer {
         now: Long,
         sizes: WidgetTextSizes,
     ) {
-        val best = PriceLogic.best(market, state.offers, state.fx, now)
+        val best = Products.PRIMARY.best(market, state.primary.offers, state.fx, now)
 
         views.setTextViewText(ids.label, "${market.flag} ${market.shortLabel}:")
         views.setTextViewTextSize(ids.label, TypedValue.COMPLEX_UNIT_DIP, sizes.labelDp)
@@ -110,7 +111,7 @@ object WidgetRenderer {
             },
         )
 
-        val trend = if (best == null) Trend.NONE else PriceLogic.trend(market, state.history, now)
+        val trend = if (best == null) Trend.NONE else PriceLogic.trend(market, state.primary.history, now)
         when (trend) {
             Trend.NONE -> views.setViewVisibility(ids.arrow, View.GONE)
             Trend.DOWN, Trend.UP -> {

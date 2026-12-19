@@ -1,4 +1,7 @@
-# Konfiguracja agregatora cen iPhone 18 Pro Max 256 GB.
+# Konfiguracja agregatora cen iPhone 18 Pro Max – warianty 256 GB (widżet) i 512 GB (aplikacja).
+# Każdy wariant to osobny plik na GitHub Pages ([[variants]].output). Adresy stron produktów są osobne
+# dla każdej pojemności: klucz `urls_256`, `urls_512` (analogicznie `asins_256`, `asins_512`).
+# Klucz bez sufiksu (np. `urls` przy Apple UK) dotyczy wszystkich wariantów.
 # Sekrety (klucze API, linki do feedów z kluczem) podajesz WYŁĄCZNIE jako zmienne środowiskowe /
 # GitHub Secrets – w tym pliku są tylko ich NAZWY (*_env).
 #
@@ -15,12 +18,9 @@
 #   Ustawienia seller_*, sim_free_by_default, default_shipping można nadpisać w pojedynczej metodzie.
 
 [product]
-id = "iphone-18-pro-max-256"
+# Reguły wspólne dla wszystkich wariantów.
 # Wszystkie frazy muszą wystąpić w nazwie oferty (porównanie bez wielkości liter i polskich znaków).
 require_all = ["iphone 18 pro max"]
-storage_gb = 256
-# Opcjonalnie: EAN-y wariantów 256 GB – dopasowanie po EAN jest najpewniejsze (uzupełnij, gdy je znasz).
-gtins = []
 
 [product.colors]
 # kolor kanoniczny = [aliasy w nazwach ofert]
@@ -29,9 +29,23 @@ gtins = []
 "Glacier" = ["Błękit lodowca", "Light Blue", "Lodowy"]
 "Burgundy" = ["Burgund", "Burgundowy", "Bordowy"]
 
+[[variants]]
+id = "iphone-18-pro-max-256"
+storage_gb = 256
+output = "prices.json"
+# Opcjonalnie: EAN-y – dopasowanie po EAN jest najpewniejsze (uzupełnij, gdy je znasz).
+gtins = []
+
+[[variants]]
+id = "iphone-18-pro-max-512"
+storage_gb = 512
+output = "prices-512.json"
+# EAN-y z kart iDream / iSpot / Komputronik (czarny, srebrny, błękit lodowca).
+gtins = ["195951411026", "195951411033", "195951411057"]
+
 [defaults]
 # Uczciwa identyfikacja automatu. Podmień adres na swoje repozytorium.
-user_agent = "CenyiPhoneBot/1.0 (+https://github.com/KrzysztofTyszecki/ceny-iphone; prywatny monitor cen, 2x dziennie)"
+user_agent = "CenyiPhoneBot/1.0 (+https://github.com/KrzysztofTyszecki/ceny-iphone; prywatny monitor cen, 4x dziennie)"
 request_delay_seconds = 4       # odstęp między zapytaniami do tego samego serwisu
 timeout_seconds = 25
 max_source_age_hours = 48       # dane źródła (np. feed) starsze niż to są odrzucane
@@ -49,7 +63,8 @@ default_shipping = 0.0
 
   [[shops.methods]]
   type = "amazon-creators-api"  # oficjalne, darmowe – wymaga konta Associates z dostępem do Creators API
-  asins = []                    # ASIN-y wariantów 256 GB (wszystkie kolory) – np. z adresu amazon.co.uk/dp/<ASIN>
+  asins_256 = []                # ASIN-y wariantu 256 GB (wszystkie kolory) – np. z adresu amazon.co.uk/dp/<ASIN>
+  asins_512 = []
   token_url = "https://api.amazon.co.uk/auth/o2/token"
   marketplace = "www.amazon.co.uk"
   client_id_env = "AMAZON_CREATORS_CLIENT_ID"
@@ -58,7 +73,8 @@ default_shipping = 0.0
 
   [[shops.methods]]
   type = "keepa-api"            # oficjalne API Keepa – płatne, bez wymogów sprzedażowych Amazon
-  asins = []
+  asins_256 = []
+  asins_512 = []
   domain = 2                    # 2 = amazon.co.uk
   api_key_env = "KEEPA_API_KEY"
 
@@ -79,9 +95,14 @@ default_shipping = 0.0
   [[shops.methods]]
   type = "structured-data"      # zapasowo: dane schema.org ze stron produktów
   seller_missing = "assume_shop"
-  urls = [
+  urls_256 = [
     "https://www.currys.co.uk/products/apple-iphone-18-pro-max-256-gb-black-10310313.html",
     "https://www.currys.co.uk/products/apple-iphone-18-pro-max-256-gb-silver-10310314.html",
+  ]
+  urls_512 = [
+    "https://www.currys.co.uk/products/apple-iphone-18-pro-max-512-gb-black-10310319.html",
+    "https://www.currys.co.uk/products/apple-iphone-18-pro-max-512-gb-silver-10310320.html",
+    "https://www.currys.co.uk/products/apple-iphone-18-pro-max-512-gb-glacier-10310323.html",
   ]
 
 [[shops]]
@@ -99,7 +120,8 @@ default_shipping = 0.0          # „Free standard delivery" na stronie produktu
 
   [[shops.methods]]
   type = "structured-data"
-  urls = ["https://www.johnlewis.com/apple-iphone-18-pro-max-ios-6-9-inch-5g-sim-free-256gb/p115930260"]
+  urls_256 = ["https://www.johnlewis.com/apple-iphone-18-pro-max-ios-6-9-inch-5g-sim-free-256gb/p115930260"]
+  urls_512 = ["https://www.johnlewis.com/apple-iphone-18-pro-max-ios-6-9-inch-5g-sim-free-512gb/black/p115930259"]
 
 [[shops]]
 name = "Apple UK"
@@ -111,7 +133,7 @@ default_shipping = 0.0
 
   [[shops.methods]]
   type = "apple-store"          # lista wariantów (nazwa z pojemnością i kolorem + cena) ze strony „Buy iPhone 18 Pro"
-  urls = ["https://www.apple.com/uk/shop/buy-iphone/iphone-18-pro"]
+  urls = ["https://www.apple.com/uk/shop/buy-iphone/iphone-18-pro"]   # jedna strona dla wszystkich pojemności
   currency = "GBP"
 
 # =====================================================================================  POLSKA
@@ -134,11 +156,17 @@ default_shipping = 0.0
   [[shops.methods]]
   type = "structured-data"
   seller_missing = "assume_shop"
-  urls = [
+  urls_256 = [
     "https://www.mediaexpert.pl/smartfony-i-zegarki/smartfony/smartfon-apple-iphone-18-pro-max-5g-black-256gb",
     "https://www.mediaexpert.pl/smartfony-i-zegarki/smartfony/smartfon-apple-iphone-18-pro-max-5g-silver-256gb",
     "https://www.mediaexpert.pl/smartfony-i-zegarki/smartfony/smartfon-apple-iphone-18-pro-max-5g-burgundy-256gb",
     "https://www.mediaexpert.pl/smartfony-i-zegarki/smartfony/smartfon-apple-iphone-18-pro-max-5g-glacier-256gb",
+  ]
+  urls_512 = [
+    "https://www.mediaexpert.pl/smartfony-i-zegarki/smartfony/smartfon-apple-iphone-18-pro-max-5g-black-512gb",
+    "https://www.mediaexpert.pl/smartfony-i-zegarki/smartfony/smartfon-apple-iphone-18-pro-max-5g-silver-512gb",
+    "https://www.mediaexpert.pl/smartfony-i-zegarki/smartfony/smartfon-apple-iphone-18-pro-max-5g-burgundy-512gb",
+    "https://www.mediaexpert.pl/smartfony-i-zegarki/smartfony/smartfon-apple-iphone-18-pro-max-5g-glacier-512gb",
   ]
 
 [[shops]]
@@ -157,10 +185,16 @@ default_shipping = 0.0
   [[shops.methods]]
   type = "structured-data"
   seller_missing = "assume_shop"
-  urls = [
+  urls_256 = [
     "https://www.euro.com.pl/telefony-komorkowe/apple-apple-iphone-18-pro-max-256gb-dark-gray.bhtml",
     "https://www.euro.com.pl/telefony-komorkowe/apple-iphone-18-pro-max-256gb-srebrny.bhtml",
     "https://www.euro.com.pl/telefony-komorkowe/apple-apple-iphone-18-pro-max-256gb-light-blue.bhtml",
+  ]
+  urls_512 = [
+    "https://www.euro.com.pl/telefony-komorkowe/apple-apple-iphone-18-pro-max-512gb-dark-gray.bhtml",
+    "https://www.euro.com.pl/telefony-komorkowe/apple-apple-iphone-18-pro-max-512gb-silver.bhtml",
+    "https://www.euro.com.pl/telefony-komorkowe/apple-iphone-18-pro-max-512gb-funkcje-ai-6-9-120hz-48mpix-blekit-lodowca.bhtml",
+    "https://www.euro.com.pl/telefony-komorkowe/apple-iphone-18-pro-max-512gb-funkcje-ai-6-9-120hz-48mpix-burgund.bhtml",
   ]
 
 [[shops]]
@@ -180,10 +214,16 @@ default_shipping = 0.0
   [[shops.methods]]
   type = "structured-data"
   seller_missing = "assume_shop"  # adresy poniżej to oferty samego MediaMarkt (numery 15073xx), nie marketplace
-  urls = [
+  urls_256 = [
     "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-256-gb-czarny-mjxn4hxa-1507379.html",
     "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-256-gb-srebrny-mjxp4hxa-1507380.html",
     "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-256-gb-blekit-lodowca-mjxr4hxa-1507382.html",
+  ]
+  urls_512 = [
+    "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-512-gb-czarny-mjxt4hxa-1507383.html",
+    "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-512-gb-srebrny-mjxu4hxa-1507384.html",
+    "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-512-gb-burgund-mjxv4hxa-1507385.html",
+    "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-512-gb-blekit-lodowca-mjxw4hxa-1507386.html",
   ]
 
 [[shops]]
@@ -202,7 +242,8 @@ default_shipping = 0.0
   [[shops.methods]]
   type = "structured-data"
   seller_missing = "assume_shop"
-  urls = ["https://www.x-kom.pl/p/1593634-smartfon-telefon-apple-iphone-18-pro-max-256gb-czarny.html"]
+  urls_256 = ["https://www.x-kom.pl/p/1593634-smartfon-telefon-apple-iphone-18-pro-max-256gb-czarny.html"]
+  urls_512 = ["https://www.x-kom.pl/p/1593646-smartfon-telefon-apple-iphone-18-pro-max-512gb-burgund.html"]
 
 [[shops]]
 name = "Morele"
@@ -222,11 +263,17 @@ default_shipping = 0.0
   # Na morele.net wiele kart iPhone'ów to oferty zewnętrznych sprzedawców („Market", wersje ZD/A, QN/A),
   # dlatego oferta jest przyjmowana tylko wtedy, gdy strona jawnie podaje Morele jako sprzedawcę.
   seller_missing = "reject"
-  urls = [
+  urls_256 = [
     "https://www.morele.net/smartfon-apple-iphone-18-pro-max-5g-12-256gb-burgundowy-mjxq4hx-a-600486195/",
     "https://www.morele.net/smartfon-apple-mobile-phone-iphone-18-pro-max-256gb-black-mjxn4-600884271/",
     "https://www.morele.net/smartfon-apple-mobile-phone-iphone-18-pro-max-256gb-glacier-mjxr4-600884274/",
     "https://www.morele.net/smartfon-apple-iphone-18-pro-max-5g-256gb-srebrny-mjxp4zd-a-600747864/",
+  ]
+  urls_512 = [
+    "https://www.morele.net/smartfon-apple-iphone-18-pro-max-5g-12-512gb-czarny-mjxt4zd-a-600882741/",
+    "https://www.morele.net/smartfon-apple-iphone-18-pro-max-5g-12-512gb-srebrny-600868404/",
+    "https://www.morele.net/smartfon-apple-iphone-18-pro-max-17-5-cm-6-9-dual-sim-ios-27-5g-usb-type-c-512-gb-5391-mah-srebrny-600747863/",
+    "https://www.morele.net/smartfon-apple-iphone-18-pro-max-17-5-cm-6-9-dual-sim-ios-27-5g-usb-type-c-512-gb-5391-mah-bordowy-600747881/",
   ]
 
 [[shops]]
@@ -240,9 +287,15 @@ default_shipping = 0.0
 
   [[shops.methods]]
   type = "structured-data"
-  urls = [
+  urls_256 = [
     "https://idream.pl/products/iphone-18-pro-max-256gb-blekit-lodowca-mjxr4hx-a",
     "https://idream.pl/products/iphone-18-pro-max-256gb-burgund-mjxq4hx-a",
+  ]
+  urls_512 = [
+    "https://idream.pl/products/iphone-18-pro-max-512gb-czarny-mjxt4hx-a",
+    "https://idream.pl/products/iphone-18-pro-max-512gb-srebrny-mjxu4hx-a",
+    "https://idream.pl/products/iphone-18-pro-max-512gb-burgund-mjxv4hx-a",
+    "https://idream.pl/products/iphone-18-pro-max-512gb-blekit-lodowca-mjxw4hx-a",
   ]
 
 [[shops]]
@@ -256,8 +309,14 @@ default_shipping = 0.0
 
   [[shops.methods]]
   type = "structured-data"
-  urls = [
+  urls_256 = [
     "https://ispot.pl/apple-iphone-18-pro-max-256gb-black",
     "https://ispot.pl/apple-iphone-18-pro-max-256gb-silver",
     "https://ispot.pl/apple-iphone-18-pro-max-256gb-burgundy",
+  ]
+  urls_512 = [
+    "https://ispot.pl/apple-iphone-18-pro-max-512gb-black",
+    "https://ispot.pl/apple-iphone-18-pro-max-512gb-silver",
+    "https://ispot.pl/apple-iphone-18-pro-max-512gb-burgundy",
+    "https://ispot.pl/apple-iphone-18-pro-max-512gb-glacier",
   ]

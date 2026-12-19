@@ -1,4 +1,4 @@
-# Agregator cen → GitHub Pages (https://<login>.github.io/<repo>/prices.json)
+# Agregator cen → GitHub Pages (https://<login>.github.io/<repo>/prices.json i prices-512.json)
 # Uruchamia się 4× dziennie i na żądanie (Actions → price-feed → Run workflow).
 # Sekrety: Settings → Secrets and variables → Actions → New repository secret.
 name: price-feed
@@ -54,7 +54,7 @@ jobs:
           MEDIAMARKT_FEED_URL: ${{ secrets.MEDIAMARKT_FEED_URL }}
           XKOM_FEED_URL: ${{ secrets.XKOM_FEED_URL }}
           MORELE_FEED_URL: ${{ secrets.MORELE_FEED_URL }}
-        run: python backend/aggregator.py --config backend/config.toml --out public/prices.json
+        run: python backend/aggregator.py --config backend/config.toml --out-dir public
 
       - uses: actions/upload-pages-artifact@v3
         with:

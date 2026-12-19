@@ -36,3 +36,9 @@ object TestData {
     fun feed(offers: List<Offer>, sources: List<SourceStatus>, generatedAt: Long = NOW - H, product: String = Rules.PRODUCT_ID) =
         ParsedFeed(Rules.FEED_SCHEMA, product, generatedAt, offers, sources, emptyList())
 }
+
+// Skróty do danych głównego wariantu (256 GB) – testy sprzed podziału na warianty.
+val AppState.offers: List<Offer> get() = primary.offers
+val AppState.sources: List<SourceStatus> get() = primary.sources
+val AppState.history: List<HistoryEntry> get() = primary.history
+val AppState.deviceLastRun: Long? get() = primary.deviceLastRun

@@ -33,6 +33,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -63,6 +66,9 @@ import pl.cenyiphone.core.HistoryEntry
 import pl.cenyiphone.core.Market
 import pl.cenyiphone.core.Offer
 import pl.cenyiphone.core.PriceLogic
+import pl.cenyiphone.core.ProductData
+import pl.cenyiphone.core.ProductSpec
+import pl.cenyiphone.core.Products
 import pl.cenyiphone.core.Rules
 import pl.cenyiphone.core.SourceState
 import pl.cenyiphone.core.SourceStatus
@@ -81,6 +87,9 @@ fun MainScreen(
     val state = model.state
     val now = model.now
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var selectedId by rememberSaveable { mutableStateOf(Products.PRIMARY.id) }
+    val spec = Products.byId(selectedId) ?: Products.PRIMARY
+    val data = state.product(spec.id)
     val refreshing = PriceLogic.indicator(state, now) == SyncIndicator.REFRESHING
     val uriHandler = LocalUriHandler.current
     val openUrl: (String) -> Unit = { url -> runCatching { uriHandler.openUri(url) } }
@@ -90,7 +99,7 @@ fun MainScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("iPhone 18 Pro Max 256 GB", style = MaterialTheme.typography.titleLarge)
+                        Text("iPhone 18 Pro Max", style = MaterialTheme.typography.titleLarge)
                         Text(
                             state.lastAttemptAt?.let { "sprawdzono ${Format.dayMonthTime(it)}" } ?: "jeszcze nie sprawdzano",
                             style = MaterialTheme.typography.labelMedium,
@@ -120,14 +129,16 @@ fun MainScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { FxCard(state.fx, now) }
-            if (state.lastError != null || (!model.loading && model.feedUrl.isBlank())) {
-                item { ProblemCard(model, onConfigure = { showSettings = true }) }
+            item { VariantSelector(selected = spec, state = state, now = now, onSelect = { selectedId = it.id }) }
+            val variantProblem = data.feedError?.takeIf { spec != Products.PRIMARY && state.lastAttemptAt != null }
+            if (state.lastError != null || variantProblem != null || (!model.loading && model.feedUrl.isBlank())) {
+                item { ProblemCard(model, spec, variantProblem, onConfigure = { showSettings = true }) }
             }
-            items(Market.entries.toList()) { market -> MarketCard(market, state, now, openUrl) }
-            item { HistoryCard(state.history) }
-            item { SourcesCard(state.sources) }
-            item { StatusCard(model) }
-            item { RulesCard() }
+            items(Market.entries.toList(), key = { "${spec.id}-${it.code}" }) { market -> MarketCard(market, spec, data, state.fx, now, openUrl) }
+            item(key = "history-${spec.id}") { HistoryCard(data.history) }
+            item(key = "sources-${spec.id}") { SourcesCard(data.sources) }
+            item { StatusCard(model, data) }
+            item(key = "rules-${spec.id}") { RulesCard(spec) }
         }
     }
 
@@ -175,10 +186,44 @@ private fun FxCard(fx: FxRate?, now: Long) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ProblemCard(model: UiModel, onConfigure: () -> Unit) {
+private fun VariantSelector(selected: ProductSpec, state: AppState, now: Long, onSelect: (ProductSpec) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        Products.ALL.forEachIndexed { index, spec ->
+            val data = state.product(spec.id)
+            val bests = Market.entries.mapNotNull { spec.best(it, data.offers, state.fx, now) }
+            val lowest = bests.minByOrNull { it.pricePln }
+            SegmentedButton(
+                selected = spec == selected,
+                onClick = { onSelect(spec) },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = Products.ALL.size),
+                icon = {},
+                label = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(spec.label + if (spec.onWidget) " · widżet" else "", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            lowest?.let { "od ${Format.plnWhole(it.pricePln)}" } ?: "brak ceny",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = lowest?.let { dealColor(it.level) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProblemCard(model: UiModel, spec: ProductSpec, variantProblem: String?, onConfigure: () -> Unit) {
     val s = model.state
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        variantProblem?.let {
+            Notice(
+                error = true,
+                text = "Dane ${spec.label}: $it. Pokazywane są ostatnie poprawne ceny tego wariantu (maks. ${Rules.OFFER_MAX_AGE_HOURS} h).",
+            )
+        }
         s.lastError?.let {
             Notice(
                 error = true,
@@ -194,10 +239,10 @@ private fun ProblemCard(model: UiModel, onConfigure: () -> Unit) {
 }
 
 @Composable
-private fun MarketCard(market: Market, s: AppState, now: Long, openUrl: (String) -> Unit) {
-    val offers = PriceLogic.validOffers(market, s.offers, s.fx, now)
-    val best = PriceLogic.best(market, s.offers, s.fx, now)
-    var showOthers by rememberSaveable(market.code) { mutableStateOf(false) }
+private fun MarketCard(market: Market, spec: ProductSpec, data: ProductData, fx: FxRate?, now: Long, openUrl: (String) -> Unit) {
+    val offers = PriceLogic.validOffers(market, data.offers, fx, now)
+    val best = spec.best(market, data.offers, fx, now)
+    var showOthers by rememberSaveable(spec.id, market.code) { mutableStateOf(false) }
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${market.flag}  ${market.longLabel}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -209,7 +254,7 @@ private fun MarketCard(market: Market, s: AppState, now: Long, openUrl: (String)
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(noOfferReason(market, offers, s.fx, now), style = MaterialTheme.typography.bodySmall)
+            Text(noOfferReason(market, offers, fx, now), style = MaterialTheme.typography.bodySmall)
         } else {
             val o = best.offer
             Row(verticalAlignment = Alignment.Bottom) {
@@ -220,7 +265,7 @@ private fun MarketCard(market: Market, s: AppState, now: Long, openUrl: (String)
                     color = dealColor(best.level),
                 )
                 Spacer(Modifier.width(10.dp))
-                TrendText(market, s.history, now)
+                TrendText(market, data.history, now)
             }
             InfoRow(
                 "Sklep",
@@ -232,7 +277,7 @@ private fun MarketCard(market: Market, s: AppState, now: Long, openUrl: (String)
                 buildString {
                     append(Format.money(o.price, o.currency))
                     append(if (o.shipping == 0.0) " + darmowa dostawa" else " + dostawa ${Format.money(o.shipping, o.currency)}")
-                    if (market == Market.UK) s.fx?.let { append("\n× ${Format.rate(it.gbpPln)} zł/£ = ${Format.pln2(best.pricePln)}") }
+                    if (market == Market.UK) fx?.let { append("\n× ${Format.rate(it.gbpPln)} zł/£ = ${Format.pln2(best.pricePln)}") }
                 },
             )
             InfoRow("Wariant", listOfNotNull(o.color, availabilityLabel(o)).joinToString(" · "))
@@ -248,7 +293,7 @@ private fun MarketCard(market: Market, s: AppState, now: Long, openUrl: (String)
                 expanded = showOthers,
                 onToggle = { showOthers = !showOthers },
             )
-            if (showOthers) others.forEach { (offer, pln) -> OfferRow(offer, pln, onClick = { openUrl(offer.url) }) }
+            if (showOthers) others.forEach { (offer, pln) -> OfferRow(offer, pln, spec, onClick = { openUrl(offer.url) }) }
         }
     }
 }
@@ -344,7 +389,7 @@ private fun SourceRow(src: SourceStatus) {
 }
 
 @Composable
-private fun StatusCard(model: UiModel) {
+private fun StatusCard(model: UiModel, data: ProductData) {
     val s = model.state
     val now = model.now
     var showWarnings by rememberSaveable { mutableStateOf(false) }
@@ -352,25 +397,26 @@ private fun StatusCard(model: UiModel) {
         Text("Aktualizacje", style = MaterialTheme.typography.titleMedium)
         InfoRow("Ostatnie sprawdzenie", s.lastAttemptAt?.let { "${Format.dateTime(it)} (${Format.ago(it, now)})" } ?: "—")
         InfoRow("Ostatnia poprawna", s.lastSuccessAt?.let { "${Format.dateTime(it)} (${Format.ago(it, now)})" } ?: "—")
-        s.feedGeneratedAt?.let { InfoRow("Dane serwera z", Format.dateTime(it)) }
-        s.deviceLastRun?.let { InfoRow("Odczyt z telefonu", Format.dateTime(it)) }
+        data.feedGeneratedAt?.let { InfoRow("Dane serwera z", Format.dateTime(it)) }
+        data.deviceLastRun?.let { InfoRow("Odczyt z telefonu", Format.dateTime(it)) }
         InfoRow("Automatycznie", "co ${SyncScheduler.INTERVAL_HOURS} h")
-        if (s.warnings.isNotEmpty()) {
+        val warnings = s.warnings + data.warnings
+        if (warnings.isNotEmpty()) {
             ExpandHeader(
                 title = "Ostrzeżenia",
-                summary = "${s.warnings.size}",
+                summary = "${warnings.size}",
                 expanded = showWarnings,
                 onToggle = { showWarnings = !showWarnings },
             )
-            if (showWarnings) s.warnings.forEach { Notice(error = false, text = it) }
+            if (showWarnings) warnings.forEach { Notice(error = false, text = it) }
         }
     }
 }
 
 @Composable
-private fun RulesCard() {
+private fun RulesCard(spec: ProductSpec) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val t = Rules.THRESHOLDS.getValue(Market.PL)
+    val t = spec.thresholds(Market.PL)
     SectionCard {
         ExpandHeader(
             title = "Zasady i progi",
@@ -381,7 +427,7 @@ private fun RulesCard() {
         )
         if (expanded) {
             Text(
-                "Progi (obie linie, cena w PLN z dostawą): ≤ ${Format.plnWhole(t.good)} dobra, " +
+                "Progi ${spec.label} (UK i PL, cena w PLN z dostawą): ≤ ${Format.plnWhole(t.good)} dobra, " +
                     "≤ ${Format.plnWhole(t.veryGood)} bardzo dobra, ≤ ${Format.plnWhole(t.excellent)} doskonała oferta.",
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -496,7 +542,7 @@ private fun TrendText(market: Market, history: List<HistoryEntry>, now: Long) {
 }
 
 @Composable
-private fun OfferRow(o: Offer, pln: Double?, onClick: () -> Unit) {
+private fun OfferRow(o: Offer, pln: Double?, spec: ProductSpec, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -513,7 +559,7 @@ private fun OfferRow(o: Offer, pln: Double?, onClick: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        val level = pln?.let { Rules.THRESHOLDS.getValue(o.market).levelFor(it) }
+        val level = pln?.let { spec.thresholds(o.market).levelFor(it) }
         Text(
             pln?.let { Format.plnWhole(it) } ?: "brak kursu",
             style = MaterialTheme.typography.titleMedium,
@@ -565,7 +611,7 @@ private fun SettingsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Adres pliku prices.json publikowanego przez serwer (GitHub Pages).",
+                    "Adres pliku prices.json publikowanego przez serwer (GitHub Pages). Dane 512 GB aplikacja pobiera z prices-512.json obok.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
@@ -591,8 +637,13 @@ private fun SettingsDialog(
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
                         Text("Powiadomienia o promocjach", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "Gdy najniższa cena wejdzie w próg (≤ 6 500 / 6 300 / 6 100 zł) albo spadnie o co najmniej " +
-                                "${Format.plnWhole(Rules.ALERT_MIN_DROP_PLN)}. Dla UK liczy się obniżka w sklepie, nie ruch kursu.",
+                            "Gdy najniższa cena wejdzie w próg (" +
+                                Products.ALL.joinToString("; ") { p ->
+                                    val t = p.thresholds(Market.PL)
+                                    "${p.label}: ≤ ${Format.plnWhole(t.good)} / ${Format.plnWhole(t.veryGood)} / ${Format.plnWhole(t.excellent)}"
+                                } +
+                                ") albo spadnie o co najmniej ${Format.plnWhole(Rules.ALERT_MIN_DROP_PLN)}. " +
+                                "Dla UK liczy się obniżka w sklepie, nie ruch kursu.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

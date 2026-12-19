@@ -166,7 +166,7 @@ class DeviceFetchTest {
         val currys = s1.sources.single { it.shop == "Currys" }
         assertEquals(SourceState.OK, currys.state)
         assertEquals(DEVICE_METHOD, currys.method)
-        assertTrue(s1.warnings.none { it.contains("Currys") })
+        assertTrue(s1.primary.warnings.none { it.contains("Currys") })
         assertEquals(NOW, s1.deviceLastRun)
 
         // kolejny przebieg: serwer nadal zablokowany, telefon nie czytał (limit częstotliwości) → cena i status zostają

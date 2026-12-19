@@ -17,6 +17,7 @@ import pl.cenyiphone.core.FxFormatException
 import pl.cenyiphone.core.Market
 import pl.cenyiphone.core.ParsedFeed
 import pl.cenyiphone.core.PriceLogic
+import pl.cenyiphone.core.Products
 import pl.cenyiphone.core.Rules
 import pl.cenyiphone.core.SourceState
 import pl.cenyiphone.widget.WidgetUpdater
@@ -53,31 +54,34 @@ object SyncRepository {
                 return@withLock Outcome.NOT_CONFIGURED
             }
 
-            val (feed, fx) = coroutineScope {
-                val feed = async { attempt { FeedClient.fetch(url) } }
+            // Feedy wszystkich wariantów (256 GB = widżet, 512 GB = tylko aplikacja) i kurs – równolegle.
+            val (feeds, fx) = coroutineScope {
+                val feeds = Products.ALL.associate { spec ->
+                    spec.id to async { attempt { FeedClient.fetch(Products.feedUrl(spec, url)) } }
+                }
                 val fx = async { attempt { FxClient.fetch(startedAt) } }
-                feed.await() to fx.await()
+                feeds.mapValues { it.value.await() } to fx.await()
             }
 
             // Sklepy, których serwer nie mógł odczytać (blokada), telefon próbuje odczytać sam.
-            val device = if (store.deviceFetchNow()) runDevice(store.read(), feed.getOrNull(), manual) else null
+            val devices = if (store.deviceFetchNow()) runDevice(store.read(), feeds, manual) else emptyMap()
 
             val now = System.currentTimeMillis()
             val next = store.update { prev ->
                 PriceLogic.applySync(
                     prev = prev,
-                    feed = feed.getOrNull(),
-                    feedError = feed.exceptionOrNull()?.let(::describe),
+                    feeds = feeds.mapValues { (_, r) -> PriceLogic.FeedResult(r.getOrNull(), r.exceptionOrNull()?.let(::describe)) },
                     fx = fx.getOrNull(),
                     fxError = fx.exceptionOrNull()?.let(::describe),
                     now = now,
-                    device = device,
+                    devices = devices,
                 )
             }
             notifyDeals(app, store, next, now)
+            val primaryFeedError = feeds[Products.PRIMARY.id]?.exceptionOrNull()
             when {
                 next.lastError == null -> Outcome.SUCCESS
-                feed.exceptionOrNull() is IOException || fx.exceptionOrNull() is IOException -> Outcome.FAILED_TRANSIENT
+                primaryFeedError is IOException || fx.exceptionOrNull() is IOException -> Outcome.FAILED_TRANSIENT
                 else -> Outcome.FAILED
             }
         } catch (e: CancellationException) {
@@ -92,33 +96,48 @@ object SyncRepository {
         }
     }
 
-    /** Promocje: porównanie z punktem odniesienia, zapis nowego punktu, powiadomienie (jeśli włączone). */
+    /** Promocje: porównanie z punktem odniesienia, zapis nowego punktu, powiadomienie (jeśli włączone) – dla każdego wariantu. */
     private suspend fun notifyDeals(context: Context, store: StateStore, state: AppState, now: Long) {
-        val bests = Market.entries.associateWith { PriceLogic.best(it, state.offers, state.fx, now) }
-        val (alerts, baselines) = Alerts.evaluate(state.alertBaselines, bests, now)
-        if (baselines != state.alertBaselines) store.update { it.copy(alertBaselines = baselines) }
-        if (alerts.isNotEmpty() && store.notificationsNow()) {
-            alerts.forEach { Notifications.showPriceAlert(context, it, state.fx) }
+        val notify = store.notificationsNow()
+        for (spec in Products.ALL) {
+            val data = state.product(spec.id)
+            val bests = Market.entries.associateWith { spec.best(it, data.offers, state.fx, now) }
+            val (alerts, baselines) = Alerts.evaluate(data.alertBaselines, bests, now)
+            if (baselines != data.alertBaselines) {
+                store.update { it.withProduct(spec.id, it.product(spec.id).copy(alertBaselines = baselines)) }
+            }
+            if (alerts.isNotEmpty() && notify) alerts.forEach { Notifications.showPriceAlert(context, spec, it, state.fx) }
         }
     }
 
-    private suspend fun runDevice(prev: AppState, feed: ParsedFeed?, manual: Boolean): DeviceBatch? {
-        val config = DeviceConfig.parse(feed?.deviceJson ?: prev.deviceConfigJson) ?: return null
+    private suspend fun runDevice(prev: AppState, feeds: Map<String, Result<ParsedFeed>>, manual: Boolean): Map<String, DeviceBatch> {
         val now = System.currentTimeMillis()
+        val deadline = now + if (manual) DEVICE_BUDGET_MANUAL_MS else DEVICE_BUDGET_AUTO_MS
         val minInterval = if (manual) Rules.DEVICE_MANUAL_INTERVAL_MINUTES * 60_000L else Rules.DEVICE_AUTO_INTERVAL_HOURS * Rules.HOUR_MS
-        val last = prev.deviceLastRun
-        if (last != null && now - last in 0 until minInterval) return null
-        val statuses = feed?.sources ?: prev.sources
-        val shops = config.shops.filter { shop ->
-            val server = statuses.firstOrNull { it.shopKey == shop.shopKey && it.method != DEVICE_METHOD }?.state ?: shop.serverStatus
-            server == null || server == SourceState.ERROR
+        // Jeden „odczytywacz" na cały przebieg: wspólne robots.txt, tempo i pamięć odmów dla obu wariantów.
+        val fetcher = DeviceFetcher()
+        val out = LinkedHashMap<String, DeviceBatch>()
+        for (spec in Products.ALL) { // najpierw 256 GB (widżet)
+            val data = prev.product(spec.id)
+            val feed = feeds[spec.id]?.getOrNull()?.takeIf { it.product == spec.id }
+            val config = DeviceConfig.parse(feed?.deviceJson ?: data.deviceConfigJson) ?: continue
+            if (config.product.storageGb != spec.storageGb) continue
+            val last = data.deviceLastRun
+            if (last != null && now - last in 0 until minInterval) continue
+            val statuses = feed?.sources ?: data.sources
+            val shops = config.shops.filter { shop ->
+                val server = statuses.firstOrNull { it.shopKey == shop.shopKey && it.method != DEVICE_METHOD }?.state ?: shop.serverStatus
+                server == null || server == SourceState.ERROR
+            }
+            if (shops.isEmpty()) continue
+            out[spec.id] = fetcher.run(config.product, shops, deadline)
         }
-        if (shops.isEmpty()) return null
-        return DeviceFetcher.run(config.product, shops, deadline = now + DEVICE_BUDGET_MS)
+        return out
     }
 
     /** Odczyt stron przez telefon nie może przeciągać odświeżania (praca „expedited" ma ograniczony czas). */
-    private const val DEVICE_BUDGET_MS = 100_000L
+    private const val DEVICE_BUDGET_MANUAL_MS = 150_000L
+    private const val DEVICE_BUDGET_AUTO_MS = 300_000L
 
     fun describe(e: Throwable): String = when (e) {
         is HttpException -> when (e.code) {

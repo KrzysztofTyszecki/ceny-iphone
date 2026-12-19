@@ -16,6 +16,7 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
+import aggregator  # noqa: E402
 from pricefeed.adapters.structured_data import _PageParser, parse_page  # noqa: E402
 from pricefeed.matching import evaluate  # noqa: E402
 from pricefeed.model import SourceError  # noqa: E402
@@ -59,8 +60,11 @@ def main() -> int:
         if shop:
             sd = next((m for m in shop["methods"] if m["type"] == "structured-data"), {})
             eff = shop | {k: sd[k] for k in ("seller_missing", "seller_allow", "sim_free_by_default") if k in sd}
-            offer, reason = evaluate(r, eff, cfg["product"], "inspect", datetime.now(timezone.utc), 48)
-            line += "  → " + ("PRZYJĘTA" if offer else f"odrzucona: {reason}")
+            verdicts = []
+            for variant in aggregator.variants(cfg):
+                offer, reason = evaluate(r, eff, aggregator.product_for(cfg, variant), "inspect", datetime.now(timezone.utc), 48)
+                verdicts.append(f"{variant['storage_gb']} GB: " + ("PRZYJĘTA" if offer else f"odrzucona ({reason})"))
+            line += "  → " + "; ".join(verdicts)
         print(line)
     return 0
 

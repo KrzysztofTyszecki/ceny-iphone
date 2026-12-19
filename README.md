@@ -12,6 +12,13 @@ nowego, fabrycznie zapakowanego iPhone'a 18 Pro Max 256 GB (SIM-free, bez umowy,
 
 Widżet nie zawiera żadnych wpisanych na sztywno cen. Dopóki nie ma zweryfikowanych danych, pokazuje „—".
 
+**Drugi wariant – 512 GB.** Aplikacja monitoruje też iPhone'a 18 Pro Max **512 GB** w tych samych sklepach i według
+tych samych zasad (przełącznik „256 GB · widżet / 512 GB" pod kursem). Widżet pokazuje wyłącznie 256 GB. Wariant 512 GB
+ma własną historię, listę źródeł, odczyt z telefonu i powiadomienia (tytuł zaczyna się od „512 GB · …"). Progi 512 GB są
+przesunięte o różnicę ceny katalogowej (7 799 zł zamiast 6 799 zł), czyli oznaczają te same rabaty: **≤ 7 500 zł** dobra,
+**≤ 7 300 zł** bardzo dobra, **≤ 7 100 zł** doskonała oferta (`core/Products.kt`). Serwer publikuje osobny plik
+`prices-512.json` obok `prices.json`; adresy stron produktów są w `config.toml` pod kluczami `urls_256` i `urls_512`.
+
 ---
 
 ## Spis treści
@@ -75,8 +82,8 @@ Kurs walut telefon pobiera sam, bezpośrednio z oficjalnego API NBP (tabela A, k
 | **MediaMarkt** | Nie | Program partnerski (sieci afiliacyjne) → `merchant-feed`. Zapasowo `structured-data` (adresy ofert samego MediaMarkt wpisane; oferty marketplace są odrzucane). | `structured-data`* od razu |
 | **x-kom** | Nie | Program SalesMasters x-kom → feed, jeśli dostępny. Zapasowo `structured-data` (adres wpisany). | `structured-data`* od razu |
 | **Morele** | Nie | Feed z programu partnerskiego (format Google lub Ceneo XML). Zapasowo `structured-data` (4 karty wpisane) – przyjmowane tylko, gdy strona jawnie podaje Morele jako sprzedawcę (dużo kart to „Market"). | `structured-data`* od razu |
-| **iDream** (Apple Premium Partner) | Nie | `structured-data` (2 kolory wpisane; dopisz kolejne). | `structured-data`* od razu |
-| **iSpot** (autoryzowany sprzedawca) | Nie | jw.; wyłączony domyślnie | wyłączony |
+| **iDream** (Apple Premium Partner) | Nie | `structured-data` (256 GB: 2 kolory, 512 GB: 4 kolory). | `structured-data`* od razu |
+| **iSpot** (Apple Premium Partner) | Nie | `structured-data` (256 GB: 3 kolory, 512 GB: 4 kolory). Blokuje serwer GitHuba → czyta telefon. | odczyt z telefonu |
 | **Kurs GBP/PLN** | **Tak** – NBP API (`api.nbp.pl`), zapasowo EBC (`data-api.ecb.europa.eu`) | pobierany bezpośrednio przez telefon | działa od razu |
 
 **Odczyt z telefonu.** Część sklepów (np. Currys, x-kom, RTV Euro AGD) blokuje ruch z serwerów GitHuba. Dla każdego sklepu,
@@ -90,7 +97,9 @@ W zestawieniu takie ceny mają źródło „strona produktu – odczyt z telefon
 \* `structured-data` = dane schema.org (JSON-LD / microdata), które sklepy publikują na stronach produktów dla wyszukiwarek.
 To **nie jest** oficjalne API. Adapter respektuje `robots.txt` (18.12.2026 sprawdziłem: robots.txt Currys, John Lewis,
 x-kom, MediaMarkt i RTV Euro AGD nie blokują tych stron produktów), przedstawia się uczciwym User-Agentem i pobiera każdą
-stronę najwyżej 2× dziennie. Mimo to sklep może zablokować ruch z serwerów GitHuba (Cloudflare/Akamai) albo zmienić stronę –
+stronę najwyżej 4× dziennie. Brak dostępu do `robots.txt` jest traktowany zgodnie z RFC 9309: odpowiedź 4xx (także
+401/403) = brak ograniczeń, 429/5xx/błąd sieci = nic nie pobieramy. Jeśli sklep odmówi strony produktu (401/403/429),
+serwer i telefon nie wysyłają mu już kolejnych zapytań w tym przebiegu – blokad nie obchodzimy. Mimo to sklep może zablokować ruch z serwerów GitHuba (Cloudflare/Akamai) albo zmienić stronę –
 wtedy źródło ma status „błąd" i aplikacja zachowuje ostatnią poprawną cenę maks. 72 h. **Najstabilniejsze są feedy
 afiliacyjne i API** – warto o nie wystąpić.
 
@@ -175,7 +184,7 @@ Koszt: 0 zł (konto GitHub Free, repozytorium publiczne – w plikach nie ma ża
 Nowy adres produktu najprościej sprawdzić workflowem **inspect-page** (*Actions → inspect-page → Run workflow*, wklej adres
 i nazwę sklepu): log pokazuje, co strona publikuje i czy oferta zostałaby przyjęta.
 
-Lokalnie: `python3 backend/aggregator.py --out public/prices.json` (opcjonalnie `--only x-kom`).
+Lokalnie: `python3 backend/aggregator.py --out-dir public` (opcjonalnie `--only x-kom`, `--variant 512`).
 Testy serwera: `python3 -m unittest discover -s backend/tests`.
 
 Zamiast GitHuba możesz uruchamiać agregator z crona na dowolnym serwerze / Raspberry Pi i wystawić `prices.json` przez HTTPS –
@@ -219,7 +228,7 @@ oferty, historię zmian cen, status każdego źródła oraz datę ostatniego spr
 
 * **APK nie zostało zbudowane w środowisku, w którym powstał projekt** (brak Android SDK i dostępu do repozytoriów Maven).
   Logika rdzenia (`core/`: walidacja, scalanie, progi, parsery feedu i kursów, formatowanie, rozmiary widżetu) została
-  skompilowana kompilatorem Kotlina i przechodzi 39 testów jednostkowych; serwer przechodzi 20 testów na danych syntetycznych.
+  skompilowana kompilatorem Kotlina i przechodzi 48 testów jednostkowych; serwer przechodzi 27 testów na danych syntetycznych.
   Warstwa Androida (widżet, WorkManager, DataStore, Compose) była starannie przejrzana, ale pierwszą kompilację zrobi
   workflow `build-apk` na GitHubie (albo Android Studio) – jeśli coś się nie skompiluje, log wskaże dokładne miejsce.
 * **Ceny ze stron sklepów nie były sprawdzone na żywo** z tego samego powodu – pierwszy przebieg w GitHub Actions pokaże w logu,

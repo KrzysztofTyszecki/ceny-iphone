@@ -82,10 +82,15 @@ object PriceLogic {
             .toList()
 
     /** Najniższa zweryfikowana, kupowalna cena rynku – albo null, gdy nie ma czego pokazać. */
-    fun best(market: Market, offers: List<Offer>, fx: FxRate?, now: Long): BestPrice? {
+    fun best(
+        market: Market,
+        offers: List<Offer>,
+        fx: FxRate?,
+        now: Long,
+        thresholds: Thresholds = Products.PRIMARY.thresholds(market),
+    ): BestPrice? {
         val (offer, pln) = validOffers(market, offers, fx, now)
             .firstOrNull { it.first.availability.purchasable && it.second != null } ?: return null
-        val thresholds = Rules.THRESHOLDS.getValue(market)
         return BestPrice(offer, pln!!, thresholds.levelFor(pln))
     }
 
@@ -152,11 +157,10 @@ object PriceLogic {
 
     // ---------------------------------------------------------------- jeden przebieg synchronizacji
 
-    /**
-     * Wylicza nowy stan po próbie aktualizacji.
-     * @param feed sparsowany feed albo null (wtedy [feedError] opisuje błąd).
-     * @param fx świeżo pobrany kurs albo null (wtedy [fxError] opisuje błąd).
-     */
+    /** Wynik pobrania feedu jednego wariantu. */
+    data class FeedResult(val feed: ParsedFeed?, val error: String?)
+
+    /** Uproszczona wersja dla jednego (głównego) wariantu – używana w testach. */
     fun applySync(
         prev: AppState,
         feed: ParsedFeed?,
@@ -165,60 +169,109 @@ object PriceLogic {
         fxError: String?,
         now: Long,
         device: DeviceBatch? = null,
+    ): AppState = applySync(
+        prev = prev,
+        feeds = mapOf(Products.PRIMARY.id to FeedResult(feed, feedError)),
+        fx = fx,
+        fxError = fxError,
+        now = now,
+        devices = device?.let { mapOf(Products.PRIMARY.id to it) } ?: emptyMap(),
+    )
+
+    /**
+     * Wylicza nowy stan po próbie aktualizacji wszystkich wariantów.
+     * Błąd głównego wariantu (widżet) lub brak kursu = nieudana aktualizacja (żółta kropka);
+     * błąd innego wariantu jest pokazywany tylko w jego zakładce.
+     */
+    fun applySync(
+        prev: AppState,
+        feeds: Map<String, FeedResult>,
+        fx: FxRate?,
+        fxError: String?,
+        now: Long,
+        devices: Map<String, DeviceBatch> = emptyMap(),
     ): AppState {
         val newFx = fx ?: prev.fx
         val fxOk = isFxUsable(newFx, now)
 
-        var feedProblem: String? = when {
-            feed == null -> feedError ?: "nie udało się pobrać danych z serwera"
-            feed.generatedAt > now + 10 * 60_000L -> "feed ma datę z przyszłości – odrzucono"
-            now - feed.generatedAt > Rules.FEED_MAX_AGE_HOURS * Rules.HOUR_MS ->
-                "serwer nie aktualizuje cen od ponad ${Rules.FEED_MAX_AGE_HOURS} h"
-            else -> null
-        }
-        if (feedProblem == null && feed!!.product != Rules.PRODUCT_ID) {
-            feedProblem = "feed dotyczy innego produktu (${feed.product})"
-        }
-
-        val feedUsable = feedProblem == null
-        var offers = if (feedUsable) mergeOffers(prev.offers, feed!!, now)
-        else prev.offers.filter { now - it.checkedAt <= Rules.OFFER_MAX_AGE_HOURS * Rules.HOUR_MS }
-        val serverSources = if (feedUsable) feed!!.sources else prev.sources
-        val sources = mergeDeviceSources(serverSources, prev.sources, device, now)
-        if (device != null) {
-            offers = mergeOffers(offers, ParsedFeed(Rules.FEED_SCHEMA, Rules.PRODUCT_ID, device.ranAt, device.offers, device.sources, emptyList()), now)
+        var products = prev.products
+        var primaryProblem: String? = null
+        for (spec in Products.ALL) {
+            val result = feeds[spec.id] ?: continue
+            val (data, problem) = applyProduct(spec, prev.product(spec.id), result, newFx, now, devices[spec.id])
+            products = products + (spec.id to data)
+            if (spec == Products.PRIMARY) primaryProblem = problem
         }
 
         val warnings = mutableListOf<String>()
         if (fx == null && fxError != null && fxOk) warnings += "Kurs GBP/PLN: $fxError – użyto ostatniego poprawnego kursu."
-        sources.filter { it.state == SourceState.ERROR }.forEach {
-            warnings += "${it.market.code} · ${it.shop}: ${it.message ?: "błąd źródła"} (zachowano ostatnią poprawną cenę, jeśli jest aktualna)"
-        }
-        if (feedUsable && feed!!.skipped.isNotEmpty()) warnings += "Pominięto ${feed.skipped.size} ofert(y) o błędnym formacie."
 
         val error: String? = when {
-            !feedUsable -> feedProblem
+            primaryProblem != null -> primaryProblem
             !fxOk -> "brak aktualnego kursu GBP/PLN" + (fxError?.let { " ($it)" } ?: "") + " – cena UK ukryta"
             else -> null
         }
 
-        var history = prev.history
-        for (m in Market.entries) history = updateHistory(history, best(m, offers, newFx, now), now)
-
         return prev.copy(
-            offers = offers,
-            sources = sources,
+            products = products,
             fx = newFx,
-            history = history,
-            feedGeneratedAt = if (feedUsable) feed!!.generatedAt else prev.feedGeneratedAt,
             lastSuccessAt = if (error == null) now else prev.lastSuccessAt,
             lastAttemptAt = now,
             lastError = error,
             warnings = warnings,
             refreshingSince = null,
+        )
+    }
+
+    /** Jeden wariant: scalenie ofert z feedu i z telefonu, historia, statusy. Zwraca dane i ewentualny problem z feedem. */
+    private fun applyProduct(
+        spec: ProductSpec,
+        prev: ProductData,
+        result: FeedResult,
+        fx: FxRate?,
+        now: Long,
+        device: DeviceBatch?,
+    ): Pair<ProductData, String?> {
+        val feed = result.feed
+        var feedProblem: String? = when {
+            feed == null -> result.error ?: "nie udało się pobrać danych z serwera"
+            feed.generatedAt > now + 10 * 60_000L -> "feed ma datę z przyszłości – odrzucono"
+            now - feed.generatedAt > Rules.FEED_MAX_AGE_HOURS * Rules.HOUR_MS ->
+                "serwer nie aktualizuje cen od ponad ${Rules.FEED_MAX_AGE_HOURS} h"
+            else -> null
+        }
+        if (feedProblem == null && feed!!.product != spec.id) {
+            feedProblem = "feed dotyczy innego produktu (${feed.product})"
+        }
+        val feedUsable = feedProblem == null
+
+        var offers = if (feedUsable) mergeOffers(prev.offers, feed!!, now)
+        else prev.offers.filter { now - it.checkedAt <= Rules.OFFER_MAX_AGE_HOURS * Rules.HOUR_MS }
+        val serverSources = if (feedUsable) feed!!.sources else prev.sources
+        val sources = mergeDeviceSources(serverSources, prev.sources, device, now)
+        if (device != null) {
+            offers = mergeOffers(offers, ParsedFeed(Rules.FEED_SCHEMA, spec.id, device.ranAt, device.offers, device.sources, emptyList()), now)
+        }
+
+        val warnings = mutableListOf<String>()
+        sources.filter { it.state == SourceState.ERROR }.forEach {
+            warnings += "${it.market.code} · ${it.shop}: ${it.message ?: "błąd źródła"} (zachowano ostatnią poprawną cenę, jeśli jest aktualna)"
+        }
+        if (feedUsable && feed!!.skipped.isNotEmpty()) warnings += "Pominięto ${feed.skipped.size} ofert(y) o błędnym formacie."
+
+        var history = prev.history
+        for (m in Market.entries) history = updateHistory(history, spec.best(m, offers, fx, now), now)
+
+        return prev.copy(
+            offers = offers,
+            sources = sources,
+            history = history,
+            feedGeneratedAt = if (feedUsable) feed!!.generatedAt else prev.feedGeneratedAt,
+            feedError = feedProblem,
+            warnings = warnings,
             deviceConfigJson = (if (feedUsable) feed!!.deviceJson else null) ?: prev.deviceConfigJson,
             deviceLastRun = device?.ranAt ?: prev.deviceLastRun,
-        )
+        ) to feedProblem
     }
 
     /**

@@ -15,15 +15,12 @@ data class Thresholds(val good: Double, val veryGood: Double, val excellent: Dou
 }
 
 object Rules {
-    /** Identyfikator produktu, który musi zgadzać się z feedem serwera. */
-    const val PRODUCT_ID = "iphone-18-pro-max-256"
+    /** Identyfikator głównego wariantu (256 GB) – zgodność wsteczna. */
+    val PRODUCT_ID: String get() = Products.PRIMARY.id
     const val FEED_SCHEMA = 1
 
-    /** Progi z wymagań – osobno dla każdego rynku (dziś identyczne). */
-    val THRESHOLDS: Map<Market, Thresholds> = mapOf(
-        Market.UK to Thresholds(good = 6500.0, veryGood = 6300.0, excellent = 6100.0),
-        Market.PL to Thresholds(good = 6500.0, veryGood = 6300.0, excellent = 6100.0),
-    )
+    /** Progi głównego wariantu (256 GB) – progi wszystkich wariantów są w [Products]. */
+    val THRESHOLDS: Map<Market, Thresholds> get() = Products.PRIMARY.thresholds
 
     /**
      * Cena starsza niż tyle godzin nie jest pokazywana (ani w widżecie, ani jako najlepsza).

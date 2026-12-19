@@ -92,17 +92,44 @@ class ParsersTest {
     }
 
     @Test fun stateRoundTrip() {
-        val s = AppState(
+        val p256 = ProductData(
             offers = listOf(TestData.offer(), TestData.offer(market = Market.UK, shop = "Currys", price = 1299.0, color = null)),
             sources = listOf(TestData.source(Market.UK, "Currys", SourceState.OK)),
-            fx = TestData.FX,
             history = listOf(HistoryEntry(Market.PL, NOW, 6499.0, 6499.0, "PLN", "x-kom")),
-            feedGeneratedAt = NOW, lastSuccessAt = NOW, lastAttemptAt = NOW, lastError = null,
+            feedGeneratedAt = NOW, warnings = listOf("sklep"), deviceConfigJson = "{}", deviceLastRun = NOW,
+        )
+        val p512 = ProductData(offers = listOf(TestData.offer(price = 7499.0)), feedError = "serwer: nie znaleziono feedu (HTTP 404)")
+        val s = AppState(
+            products = mapOf(Products.P256.id to p256, Products.P512.id to p512),
+            fx = TestData.FX,
+            lastSuccessAt = NOW, lastAttemptAt = NOW, lastError = null,
             warnings = listOf("uwaga"), refreshingSince = null,
         )
         assertEquals(s, StateCodec.decode(StateCodec.encode(s)))
         assertEquals(AppState(), StateCodec.decode("{zepsute"))
         assertEquals(AppState(), StateCodec.decode(null))
+    }
+
+    /** Stan zapisany przez wersję 1.0.5 (jeden produkt w korzeniu) trafia do wariantu 256 GB – bez utraty historii i ofert. */
+    @Test fun migratesVersion1State() {
+        val v1 = """{"v":1,"offers":[{"market":"PL","shop":"x-kom","seller":"x-kom","sellerVerified":true,"title":"Apple iPhone 18 Pro Max 256GB",
+            "color":"Glacier","price":6799.0,"currency":"PLN","shipping":0.0,"availability":"in_stock","condition":"new","simFree":true,
+            "contract":false,"url":"https://www.x-kom.pl/p/1","checkedAt":$NOW,"source":"device-structured-data"}],
+            "sources":[{"shop":"x-kom","market":"PL","status":"ok","method":"device-structured-data","checkedAt":$NOW,"offers":1}],
+            "fx":{"gbpPln":5.3,"source":"NBP","table":"246/A/NBP/2026","effectiveDate":"2026-12-18","fetchedAt":$NOW},
+            "history":[{"market":"PL","at":$NOW,"pricePln":6799.0,"sourcePrice":6799.0,"currency":"PLN","shop":"x-kom"}],
+            "feedGeneratedAt":$NOW,"lastSuccessAt":$NOW,"lastAttemptAt":$NOW,"lastError":null,"warnings":["PL · x-kom: błąd"],
+            "deviceLastRun":$NOW,"alertBaselines":[{"market":"PL","pricePln":6799.0,"sourcePrice":6799.0,"level":"NONE","at":$NOW}]}"""
+        val s = StateCodec.decode(v1)
+        assertEquals(setOf(Products.P256.id), s.products.keys)
+        assertEquals(1, s.primary.offers.size)
+        assertEquals(1, s.primary.history.size)
+        assertEquals(NOW, s.primary.feedGeneratedAt)
+        assertEquals(NOW, s.primary.deviceLastRun)
+        assertEquals(1, s.primary.alertBaselines.size)
+        assertEquals(5.3, s.fx!!.gbpPln, 0.0)
+        assertEquals(NOW, s.lastSuccessAt)
+        assertTrue(s.product(Products.P512.id).offers.isEmpty())
     }
 
     @Test fun polishFormatting() {

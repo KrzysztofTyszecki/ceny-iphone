@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """
-Agregator cen → prices.json (schemat 1) dla aplikacji „Ceny iPhone".
+Agregator cen → prices.json, prices-512.json … (schemat 1) dla aplikacji „Ceny iPhone".
 
-    python backend/aggregator.py --config backend/config.toml --out public/prices.json
+    python backend/aggregator.py --config backend/config.toml --out-dir public
+
+Jeden plik na wariant z [[variants]] (256 GB → prices.json, 512 GB → prices-512.json).
 
 Tylko biblioteka standardowa (Python ≥ 3.11). Sekrety (klucze API, linki do feedów)
 są czytane ze zmiennych środowiskowych i nigdy nie trafiają do wyniku.
@@ -13,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -38,11 +41,59 @@ class Context:
     max_age_hours: float = 48.0
 
 
+def variants(cfg: dict) -> list[dict]:
+    """Warianty z [[variants]]; stary format (id i storage_gb w [product]) = jeden wariant → prices.json."""
+    found = cfg.get("variants")
+    if found:
+        return found
+    product = cfg.get("product") or {}
+    return [{"id": product.get("id"), "storage_gb": product.get("storage_gb"), "output": "prices.json",
+             "gtins": product.get("gtins", [])}]
+
+
+def product_for(cfg: dict, variant: dict) -> dict:
+    """Reguły dopasowania dla wariantu = wspólne [product] + id, pojemność i EAN-y wariantu."""
+    return cfg["product"] | {"id": variant["id"], "storage_gb": int(variant["storage_gb"]), "gtins": variant.get("gtins", [])}
+
+
+_SUFFIX = re.compile(r"(.+)_(\d+)")
+
+
+def resolve_method(method: dict, storage: int, storages: set[int]) -> dict:
+    """`urls_512` → `urls` dla wariantu 512 GB; klucze innych pojemności znikają, klucze bez sufiksu zostają."""
+    out = {}
+    for key, value in method.items():
+        m = _SUFFIX.fullmatch(key)
+        if m and int(m.group(2)) in storages:
+            continue
+        out[key] = value
+    for key, value in method.items():
+        m = _SUFFIX.fullmatch(key)
+        if m and int(m.group(2)) == storage:
+            out[m.group(1)] = value
+    return out
+
+
+def shops_for(cfg: dict, storage: int) -> list[dict]:
+    storages = {int(v["storage_gb"]) for v in variants(cfg)}
+    return [shop | {"methods": [resolve_method(m, storage, storages) for m in shop["methods"]]} for shop in cfg.get("shops", [])]
+
+
 def validate_config(cfg: dict) -> None:
     product = cfg.get("product") or {}
-    for key in ("id", "require_all", "storage_gb"):
-        if key not in product:
-            raise ValueError(f"[product] brak klucza '{key}'")
+    if "require_all" not in product:
+        raise ValueError("[product] brak klucza 'require_all'")
+    ids, outputs = set(), set()
+    for v in variants(cfg):
+        for key in ("id", "storage_gb", "output"):
+            if not v.get(key):
+                raise ValueError(f"[[variants]] brak klucza '{key}'")
+        if not re.fullmatch(r"[a-z0-9-]+\.json", v["output"]):
+            raise ValueError(f"[[variants]] {v['id']}: output musi być nazwą pliku .json (bez katalogów)")
+        if v["id"] in ids or v["output"] in outputs:
+            raise ValueError(f"[[variants]] zduplikowany wariant {v['id']} / {v['output']}")
+        ids.add(v["id"])
+        outputs.add(v["output"])
     names = set()
     for shop in cfg.get("shops", []):
         for key in ("name", "market", "methods"):
@@ -131,28 +182,29 @@ def _top(rejected: dict[str, int]) -> str:
 COLOR_ALIASES: dict[str, list[str]] = {}
 
 
-def build_feed(cfg: dict, ctx: Context) -> dict:
-    product = cfg["product"]
+def build_feed(cfg: dict, ctx: Context, variant: dict | None = None) -> dict:
+    variant = variant or variants(cfg)[0]
+    product = product_for(cfg, variant)
+    shops = shops_for(cfg, product["storage_gb"])
     COLOR_ALIASES.clear()
     COLOR_ALIASES.update(product.get("colors", {}))
-    results = [run_shop(shop, product, ctx) for shop in cfg.get("shops", [])]
+    results = [run_shop(shop, product, ctx) for shop in shops]
     return {
         "schema": SCHEMA,
         "product": product["id"],
         "generatedAt": iso(ctx.now),
         "offers": [o.to_json() for r in results for o in r.offers],
         "sources": [r.to_json() for r in results],
-        "device": device_section(cfg, results),
+        "device": device_section(product, shops, results),
     }
 
 
-def device_section(cfg: dict, results: list[SourceResult]) -> dict:
+def device_section(product: dict, shops_cfg: list[dict], results: list[SourceResult]) -> dict:
     """Sklepy ze stronami produktów (structured-data), które telefon może odczytać sam,
     gdy serwer jest blokowany. Telefon czyta tylko te ze statusem serwera „error"."""
-    product = cfg["product"]
     status = {(r.market, r.shop): r.status for r in results}
     shops = []
-    for shop in cfg.get("shops", []):
+    for shop in shops_cfg:
         if not shop.get("enabled", True):
             continue
         for method in shop["methods"]:
@@ -185,8 +237,8 @@ def device_section(cfg: dict, results: list[SourceResult]) -> dict:
     }
 
 
-def print_summary(feed: dict) -> None:
-    print(f"prices.json – {feed['generatedAt']} – ofert: {len(feed['offers'])}")
+def print_summary(feed: dict, name: str = "prices.json") -> None:
+    print(f"{name} ({feed['product']}) – {feed['generatedAt']} – ofert: {len(feed['offers'])}")
     for s in feed["sources"]:
         print(f"  [{s['status']:>8}] {s['market']} {s['shop']:<14} {s['method'] or '-':<20} {s['offers']} ofert  {s['message'] or ''}")
     for o in sorted(feed["offers"], key=lambda o: (o["market"], o["price"] + o["shipping"])):
@@ -202,8 +254,10 @@ def print_summary(feed: dict) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=str(Path(__file__).with_name("config.toml")))
-    ap.add_argument("--out", default="public/prices.json")
+    ap.add_argument("--out-dir", default=None, help="katalog wynikowy (pliki wg [[variants]].output); domyślnie public")
+    ap.add_argument("--out", default=None, help="(zgodność wsteczna) ścieżka prices.json – pliki trafią do jej katalogu")
     ap.add_argument("--only", help="uruchom tylko ten sklep (nazwa z config.toml) – do testów")
+    ap.add_argument("--variant", help="uruchom tylko ten wariant (id albo pojemność, np. 512) – do testów")
     args = ap.parse_args(argv)
 
     try:
@@ -223,13 +277,20 @@ def main(argv=None) -> int:
         env=dict(os.environ),
         max_age_hours=float(d.get("max_source_age_hours", 48)),
     )
-    feed = build_feed(cfg, ctx)
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(".tmp")
-    tmp.write_text(json.dumps(feed, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(out)
-    print_summary(feed)
+    out_dir = Path(args.out_dir) if args.out_dir else (Path(args.out).parent if args.out else Path("public"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    selected = [v for v in variants(cfg)
+                if not args.variant or args.variant in (v["id"], str(v["storage_gb"]))]
+    if not selected:
+        print(f"Nie ma wariantu {args.variant}", file=sys.stderr)
+        return 2
+    for variant in selected:
+        feed = build_feed(cfg, ctx, variant)
+        out = out_dir / variant["output"]
+        tmp = out.with_suffix(".tmp")
+        tmp.write_text(json.dumps(feed, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(out)
+        print_summary(feed, variant["output"])
     return 0
 
 

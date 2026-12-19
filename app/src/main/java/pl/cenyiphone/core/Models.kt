@@ -101,23 +101,16 @@ data class HistoryEntry(
     val shop: String,
 )
 
-/** Cały zapisany stan aplikacji (DataStore przechowuje go jako JSON). */
-data class AppState(
+/** Dane jednego wariantu (256 GB / 512 GB). */
+data class ProductData(
     val offers: List<Offer> = emptyList(),
     val sources: List<SourceStatus> = emptyList(),
-    val fx: FxRate? = null,
     val history: List<HistoryEntry> = emptyList(),
     val feedGeneratedAt: Long? = null,
-    /** Ostatnia POPRAWNA aktualizacja (feed pobrany i świeży, kurs dostępny). */
-    val lastSuccessAt: Long? = null,
-    /** Ostatnia próba (udana lub nie). */
-    val lastAttemptAt: Long? = null,
-    /** Błąd ostatniej próby – null, jeżeli się powiodła. */
-    val lastError: String? = null,
-    /** Ostrzeżenia z ostatniej udanej próby (np. "Currys: błąd źródła"). */
+    /** Problem z feedem tego wariantu w ostatniej próbie (null = feed pobrany i aktualny). */
+    val feedError: String? = null,
+    /** Ostrzeżenia z ostatniej próby (np. błąd pojedynczego sklepu). */
     val warnings: List<String> = emptyList(),
-    /** Ustawiane na czas odświeżania; przeterminowuje się samo, gdyby proces zginął. */
-    val refreshingSince: Long? = null,
     /** Ostatnia lista sklepów do odczytu przez telefon (z feedu) – działa także, gdy serwer chwilowo milczy. */
     val deviceConfigJson: String? = null,
     /** Ostatni odczyt stron sklepów przez telefon. */
@@ -125,6 +118,30 @@ data class AppState(
     /** Punkty odniesienia powiadomień o promocjach (po jednym na rynek). */
     val alertBaselines: List<AlertBaseline> = emptyList(),
 )
+
+/** Cały zapisany stan aplikacji (DataStore przechowuje go jako JSON). */
+data class AppState(
+    /** Dane wariantów, klucz = [ProductSpec.id]. */
+    val products: Map<String, ProductData> = emptyMap(),
+    val fx: FxRate? = null,
+    /** Ostatnia POPRAWNA aktualizacja głównego wariantu (widżet): feed pobrany i świeży, kurs dostępny. */
+    val lastSuccessAt: Long? = null,
+    /** Ostatnia próba (udana lub nie). */
+    val lastAttemptAt: Long? = null,
+    /** Błąd ostatniej próby dla głównego wariantu lub kursu – null, jeżeli się powiodła. */
+    val lastError: String? = null,
+    /** Ostrzeżenia wspólne (np. kurs z ECB zamiast NBP). */
+    val warnings: List<String> = emptyList(),
+    /** Ustawiane na czas odświeżania; przeterminowuje się samo, gdyby proces zginął. */
+    val refreshingSince: Long? = null,
+) {
+    fun product(id: String): ProductData = products[id] ?: ProductData()
+
+    /** Wariant pokazywany w widżecie (256 GB). */
+    val primary: ProductData get() = product(Products.PRIMARY.id)
+
+    fun withProduct(id: String, data: ProductData): AppState = copy(products = products + (id to data))
+}
 
 /** Wynik parsowania feedu z serwera. */
 data class ParsedFeed(

@@ -63,7 +63,7 @@ class AlertsTest {
 
     @Test fun baselinesSurviveStateRoundTrip() {
         val (_, base) = Alerts.evaluate(emptyList(), mapOf(Market.PL to pl(6449.0), Market.UK to uk(1299.0)), NOW)
-        val s = AppState(alertBaselines = base)
+        val s = AppState(products = mapOf(Products.P512.id to ProductData(alertBaselines = base)))
         assertEquals(s, StateCodec.decode(StateCodec.encode(s)))
     }
 }

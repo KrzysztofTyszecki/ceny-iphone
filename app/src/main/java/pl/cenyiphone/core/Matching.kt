@@ -19,7 +19,15 @@ object Matching {
         """charger""", """ladowark""", """\bcable\b""", """\bkabel\b""", """\bfor iphone\b""", """\bdo iphone""", """compatible""", """kompatybil""",
         """\bduo\b""", """\bair\b""",
     ).map { Regex(it) }
-    private val OTHER_STORAGE = Regex("""\b(64|128|512)\s*(gb|go)\b|\b[12]\s*tb\b""")
+    /** Pojemności iPhone'ów w GB – każda poza monitorowaną oznacza inny wariant (do tego 1 TB / 2 TB). */
+    private val STORAGE_GB = listOf(64, 128, 256, 512)
+    private val otherStorageCache = HashMap<Int, Regex>()
+    private fun otherStorage(target: Int): Regex = synchronized(otherStorageCache) {
+        otherStorageCache.getOrPut(target) {
+            val others = STORAGE_GB.filter { it != target }.joinToString("|")
+            Regex("""\b($others)\s*(gb|go)\b|\b[12]\s*tb\b""")
+        }
+    }
     private val SIM_FREE = Regex("""sim[ -]?free|unlocked|bez simlock|odblokowan""")
     private val PUNCT = Regex("""[-_/|,;:()\[\]"'’+®™]""")
     private val SPACES = Regex("""[\u00a0\u2009\u202f\s]+""")
@@ -102,7 +110,7 @@ object Matching {
             if (!Regex("""\b${rules.storageGb}\s*(gb|go|g|b)\b""").containsMatchIn(where)) {
                 return "brak pojemności ${rules.storageGb} GB w nazwie/adresie"
             }
-            if (OTHER_STORAGE.containsMatchIn(where)) return "inna pojemność"
+            if (otherStorage(rules.storageGb).containsMatchIn(where)) return "inna pojemność"
         }
         EXCLUDE.firstOrNull { it.containsMatchIn(title) }?.let { return "wykluczone słowo: " + it.pattern.replace("\\b", "") }
         return null

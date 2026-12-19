@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -39,10 +40,20 @@ class Http:
     delay_seconds: float = 4.0
     _last_hit: dict = field(default_factory=dict)
     _robots: dict = field(default_factory=dict)
+    # host → powód: serwis odmówił (401/403/429) – w tym przebiegu nie wysyłamy do niego kolejnych zapytań stron
+    _refused: dict = field(default_factory=dict)
+    # odpowiedzi GET z tego przebiegu (ta sama strona Apple dla 256 i 512 GB) – bez ponownego pobierania
+    _cache: dict = field(default_factory=dict)
 
     # ------------------------------------------------------------------ podstawowe żądanie
     def request(self, url: str, method: str = "GET", headers: dict | None = None, data: bytes | None = None,
                 polite: bool = False, max_bytes: int = MAX_BYTES) -> Response:
+        host = urlsplit(url).netloc
+        cacheable = method == "GET" and data is None
+        if cacheable and url in self._cache:
+            return self._cache[url]
+        if polite and host in self._refused:
+            raise SourceError(self._refused[host])
         if polite:
             self._wait_turn(url)
         h = {"User-Agent": self.user_agent, "Accept-Encoding": "gzip"}
@@ -54,7 +65,10 @@ class Http:
                 status = r.status
                 resp_headers = {k.lower(): v for k, v in r.headers.items()}
         except urllib.error.HTTPError as e:
-            raise SourceError(_http_message(e.code)) from None
+            message = _http_message(e.code)
+            if polite and e.code in (401, 403, 429):
+                self._refused[host] = message
+            raise SourceError(message) from None
         except urllib.error.URLError as e:
             raise SourceError(f"błąd sieci: {e.reason}") from None
         except TimeoutError:
@@ -66,7 +80,10 @@ class Http:
                 body = gzip.decompress(body)
             except OSError as e:
                 raise SourceError(f"uszkodzone dane gzip: {e}") from None
-        return Response(status, resp_headers, body)
+        resp = Response(status, resp_headers, body)
+        if cacheable and len(body) <= 12 * 1024 * 1024:
+            self._cache[url] = resp
+        return resp
 
     def get(self, url: str, **kw) -> Response:
         return self.request(url, "GET", **kw)
@@ -87,8 +104,11 @@ class Http:
         self._last_hit[host] = time.monotonic()
 
     def robots_check(self, url: str) -> str | None:
-        """None = wolno pobrać; inaczej powód. Ostrożniej niż RFC 9309 (jak urllib.robotparser):
-        404 i inne 4xx = brak ograniczeń; 401/403 (zwykle blokada automatów), 5xx i błąd sieci = nie pobieramy."""
+        """None = wolno pobrać; inaczej powód. Zgodnie z RFC 9309 (§2.3.1.3–2.3.1.4):
+        odpowiedź 4xx na robots.txt (także 401/403) = plik „niedostępny" → brak ograniczeń;
+        429, 5xx i błąd sieci = „nieosiągalny" → nic nie pobieramy.
+        Jeśli serwis odmówi potem także strony produktu (401/403/429), Http zapamięta to i nie będzie
+        wysyłać mu kolejnych zapytań w tym przebiegu."""
         parts = urlsplit(url)
         base = f"{parts.scheme}://{parts.netloc}"
         entry = self._robots.get(base)
@@ -96,15 +116,17 @@ class Http:
             parser = urllib.robotparser.RobotFileParser()
             failure = None
             try:
-                resp = self.request(base + "/robots.txt", polite=True, max_bytes=2 * 1024 * 1024)
+                # uprzejme tempo, ale odmowa (401/403) na robots.txt nie zapisuje hosta jako blokującego
+                self._wait_turn(base)
+                resp = self.request(base + "/robots.txt", polite=False, max_bytes=2 * 1024 * 1024)
                 parser.parse(resp.text().splitlines())
             except SourceError as e:
                 msg = str(e)
-                if "HTTP 4" in msg and "HTTP 401" not in msg and "HTTP 403" not in msg:
+                if re.search(r"HTTP 4\d\d", msg) and "HTTP 429" not in msg:
                     parser.allow_all = True
                 else:
                     parser.disallow_all = True
-                    failure = f"sklep blokuje automat z tego serwera – robots.txt niedostępny ({msg})"
+                    failure = f"robots.txt sklepu nieosiągalny z tego serwera ({msg}) – ponowię przy następnym przebiegu"
             entry = (parser, failure)
             self._robots[base] = entry
         parser, failure = entry

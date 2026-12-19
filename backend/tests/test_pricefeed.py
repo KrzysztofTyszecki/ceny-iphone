@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import gzip
+import io
 import json
 import sys
+import urllib.error
 import tomllib
 import unittest
 from datetime import datetime, timezone
@@ -16,12 +18,15 @@ import aggregator  # noqa: E402
 from pricefeed.adapters import amazon_creators, apple_store, awin, keepa, merchant_feed, structured_data  # noqa: E402
 from pricefeed.matching import evaluate, normalize_availability, parse_price, product_mismatch  # noqa: E402
 from pricefeed.model import RawOffer, SourceError  # noqa: E402
-from pricefeed.net import Response  # noqa: E402
+from pricefeed import net  # noqa: E402
+from pricefeed.net import Http, Response  # noqa: E402
 
 FIX = Path(__file__).with_name("fixtures")
 NOW = datetime(2026, 12, 18, 5, 0, tzinfo=timezone.utc)
 CFG = tomllib.loads((BACKEND / "config.toml").read_text(encoding="utf-8"))
-PRODUCT = CFG["product"]
+VARIANTS = {v["storage_gb"]: v for v in aggregator.variants(CFG)}
+PRODUCT = aggregator.product_for(CFG, VARIANTS[256])
+PRODUCT_512 = aggregator.product_for(CFG, VARIANTS[512])
 
 
 def shop(name: str) -> dict:
@@ -91,6 +96,19 @@ class MatchingTest(unittest.TestCase):
             "Apple iPhone 17 Pro Max 256GB",
         ]:
             self.assertIsNotNone(product_mismatch(RawOffer(bad, 6799.0, "PLN", "https://a.pl/x"), PRODUCT), bad)
+
+    def test_product_matching_512(self):
+        ok = RawOffer("Smartfon APPLE iPhone 18 Pro Max 5G 512GB 6.9\" 120Hz Burgund", 7799.0, "PLN",
+                      "https://www.mediaexpert.pl/smartfony-i-zegarki/smartfony/smartfon-apple-iphone-18-pro-max-5g-burgundy-512gb")
+        self.assertIsNone(product_mismatch(ok, PRODUCT_512))
+        self.assertIsNotNone(product_mismatch(ok, PRODUCT))
+        ram = RawOffer("Smartfon APPLE iPhone 18 Pro Max 5G 12 GB/ 512 GB Czarny", 7799.0, "PLN", "https://mediamarkt.pl/x")
+        self.assertIsNone(product_mismatch(ram, PRODUCT_512))
+        for bad in ["Apple iPhone 18 Pro Max 256GB Czarny", "Apple iPhone 18 Pro Max 1TB Czarny", "Apple iPhone 18 Pro 512GB Czarny"]:
+            self.assertIsNotNone(product_mismatch(RawOffer(bad, 7799.0, "PLN", "https://a.pl/x"), PRODUCT_512), bad)
+        # EAN wariantu 512 GB z config.toml rozstrzyga nawet przy skąpej nazwie
+        by_ean = RawOffer("Apple iPhone Czarny", 7799.0, "PLN", "https://a.pl/x", gtin="195951411026")
+        self.assertIsNone(product_mismatch(by_ean, PRODUCT_512))
 
     def test_evaluate_rejects_marketplace_and_contract(self):
         raw = RawOffer("Apple iPhone 18 Pro Max 256GB Czarny", 5999.0, "PLN", "https://mediamarkt.pl/x", seller="Deluxury")
@@ -169,7 +187,7 @@ class AdapterTest(unittest.TestCase):
 
     def test_apple_store_variant_list(self):
         raw = apple_store.parse_variants(fx("apple_buy.html").decode(), "https://www.apple.com/uk/shop/buy-iphone/iphone-18-pro", "GBP")
-        self.assertEqual(len(raw), 4)
+        self.assertEqual(len(raw), 6)
         accepted = [o for o in (evaluate(r, shop("Apple UK"), PRODUCT, "apple-store", NOW, 48)[0] for r in raw) if o]
         self.assertEqual(sorted((o.color, o.price) for o in accepted), [("Black", 1299.0), ("Silver", 1299.0)])
         self.assertTrue(all(o.seller == "Apple UK" and o.seller_verified for o in accepted))
@@ -268,12 +286,116 @@ class AggregatorTest(unittest.TestCase):
         self.assertEqual(feed["sources"][0]["status"], "error")
         self.assertIn("robots.txt", feed["sources"][0]["message"])
 
+    def test_variant_keys_resolve_per_storage(self):
+        m = {"type": "structured-data", "urls_256": ["a"], "urls_512": ["b"], "seller_missing": "assume_shop"}
+        self.assertEqual(aggregator.resolve_method(m, 512, {256, 512}),
+                         {"type": "structured-data", "urls": ["b"], "seller_missing": "assume_shop"})
+        self.assertEqual(aggregator.resolve_method(m, 256, {256, 512})["urls"], ["a"])
+        shared = {"type": "apple-store", "urls": ["https://www.apple.com/uk/shop/buy-iphone/iphone-18-pro"]}
+        self.assertEqual(aggregator.resolve_method(shared, 512, {256, 512}), shared)
+        self.assertNotIn("urls", aggregator.resolve_method({"type": "structured-data", "urls_256": ["a"]}, 512, {256, 512}))
+        self.assertEqual([v["output"] for v in aggregator.variants(CFG)], ["prices.json", "prices-512.json"])
+        for s in CFG["shops"]:
+            for m in s["methods"]:
+                if m["type"] == "structured-data":
+                    self.assertIn("urls_256", m, s["name"])
+                    self.assertIn("urls_512", m, s["name"])
+                    self.assertNotIn("urls", m, s["name"])  # bez sufiksu trafiłby do obu wariantów
+
+    def test_end_to_end_feed_512(self):
+        ispot = b"""<script type="application/ld+json">{"@type":"Product","name":"Apple iPhone 18 Pro Max 512GB Czarny",
+          "sku":"MJXT4HX/A","offers":{"@type":"Offer","price":7499,"priceCurrency":"PLN","availability":"https://schema.org/InStock"}}</script>"""
+        routes = {"https://www.apple.com/": fx("apple_buy.html"), "https://ispot.pl/apple-iphone-18-pro-max-512gb-black": ispot}
+        http = FakeHttp(routes)
+        feed = aggregator.build_feed(CFG, aggregator.Context(http=http, now=NOW, env={}, max_age_hours=48), VARIANTS[512])
+        self.assertEqual(feed["product"], "iphone-18-pro-max-512")
+        offers = {o["shop"]: o for o in feed["offers"]}
+        self.assertEqual(offers["Apple UK"]["price"], 1499.0)                 # tylko Pro Max 512 GB ze strony Apple
+        self.assertEqual(offers["Apple UK"]["color"], "Glacier")
+        self.assertEqual(offers["iSpot"]["price"], 7499.0)
+        self.assertEqual(sum(1 for o in feed["offers"] if o["shop"] == "Apple UK"), 1)
+        self.assertEqual(feed["device"]["product"]["storageGb"], 512)
+        self.assertIn("195951411026", feed["device"]["product"]["gtins"])
+        device = {s["name"]: s for s in feed["device"]["shops"]}
+        self.assertTrue(all("512" in u for s in device.values() for u in s["urls"]))
+        # żadna strona wariantu 256 GB nie była pobierana
+        self.assertFalse([u for u in http.calls if "256" in u and "apple.com" not in u])
+
     def test_config_validation(self):
         aggregator.validate_config(CFG)
         with self.assertRaises(ValueError):
             aggregator.validate_config({"product": PRODUCT, "shops": [{"name": "X", "market": "DE", "methods": []}]})
         with self.assertRaises(ValueError):
             aggregator.validate_config({"product": PRODUCT, "shops": [{"name": "X", "market": "PL", "methods": [{"type": "scraper"}]}]})
+
+
+class _FakeUrlResponse:
+    def __init__(self, body: bytes):
+        self._body = body
+        self.status = 200
+        self.headers = {"content-type": "text/html; charset=utf-8"}
+
+    def read(self, n=-1):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class HttpPolicyTest(unittest.TestCase):
+    """Prawdziwa klasa Http z podmienionym urlopen: robots.txt wg RFC 9309, pamięć odmów, pamięć podręczna."""
+
+    def setUp(self):
+        self.calls: list[str] = []
+        self.answers: dict[str, int | bytes] = {}
+        self._orig = net.urllib.request.urlopen
+
+        def fake_urlopen(req, timeout=None):
+            url = req.full_url
+            self.calls.append(url)
+            for prefix, val in self.answers.items():
+                if url.startswith(prefix):
+                    if isinstance(val, int):
+                        raise urllib.error.HTTPError(url, val, "x", {}, io.BytesIO(b""))
+                    return _FakeUrlResponse(val)
+            raise urllib.error.HTTPError(url, 404, "x", {}, io.BytesIO(b""))
+
+        net.urllib.request.urlopen = fake_urlopen
+        self.http = Http(user_agent="CenyiPhoneBot/test", delay_seconds=0)
+
+    def tearDown(self):
+        net.urllib.request.urlopen = self._orig
+
+    def test_robots_403_means_no_rules_and_refusal_stops_further_requests(self):
+        self.answers = {"https://shop.pl/": 403}
+        self.assertIsNone(self.http.robots_check("https://shop.pl/p/1"))      # RFC 9309: 4xx = brak ograniczeń
+        with self.assertRaises(SourceError):
+            self.http.get("https://shop.pl/p/1", polite=True)                 # strona też 403 → zapamiętane
+        with self.assertRaises(SourceError) as e:
+            self.http.get("https://shop.pl/p/2", polite=True)                 # bez kolejnego zapytania
+        self.assertIn("403", str(e.exception))
+        self.assertEqual(self.calls, ["https://shop.pl/robots.txt", "https://shop.pl/p/1"])
+
+    def test_robots_unreachable_blocks(self):
+        self.answers = {"https://down.pl/": 503}
+        self.assertIn("nieosiągalny", self.http.robots_check("https://down.pl/p/1"))
+        self.answers = {"https://slow.pl/": 429}
+        self.assertIsNotNone(self.http.robots_check("https://slow.pl/p/1"))
+
+    def test_robots_rules_are_respected(self):
+        self.answers = {"https://ok.pl/robots.txt": b"User-agent: *\nDisallow: /koszyk\n"}
+        self.assertIsNone(self.http.robots_check("https://ok.pl/p/1"))
+        self.assertIsNotNone(self.http.robots_check("https://ok.pl/koszyk/1"))
+
+    def test_same_page_is_fetched_once_per_run(self):
+        self.answers = {"https://www.apple.com/": b"<html>ok</html>"}
+        a = self.http.get("https://www.apple.com/uk/shop/buy-iphone/iphone-18-pro", polite=True)
+        b = self.http.get("https://www.apple.com/uk/shop/buy-iphone/iphone-18-pro", polite=True)
+        self.assertEqual(a.body, b.body)
+        self.assertEqual(len(self.calls), 1)
 
 
 if __name__ == "__main__":

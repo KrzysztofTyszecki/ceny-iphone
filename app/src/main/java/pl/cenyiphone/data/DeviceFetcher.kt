@@ -22,11 +22,19 @@ import java.net.URI
  * z kilkusekundową przerwą i najwyżej co kilka godzin (patrz Rules.DEVICE_*_INTERVAL_*).
  * OkHttp pobiera strony skompresowane (gzip) – typowo kilkaset KB na stronę.
  */
-object DeviceFetcher {
+class DeviceFetcher {
 
-    private const val AGENT_TOKEN = "cenyiphone"
-    private const val PAUSE_MS = 3_000L
-    private const val MAX_PAGE_BYTES = 6L * 1024 * 1024
+    private companion object {
+        const val AGENT_TOKEN = "cenyiphone"
+        const val PAUSE_MS = 3_000L
+        const val MAX_PAGE_BYTES = 6L * 1024 * 1024
+    }
+
+    // Stan jednego przebiegu (wspólny dla wariantów 256 / 512 GB).
+    private val robots = HashMap<String, RobotsDecision>()
+    private val lastHit = HashMap<String, Long>()
+    /** Host, który odmówił (401/403/429) – w tym przebiegu nie wysyłamy do niego kolejnych zapytań. */
+    private val refused = HashMap<String, String>()
 
     private sealed interface RobotsDecision {
         data class Allowed(val rules: RobotsRules) : RobotsDecision
@@ -35,8 +43,6 @@ object DeviceFetcher {
 
     suspend fun run(product: ProductRules, shops: List<DeviceShop>, deadline: Long): DeviceBatch {
         val startedAt = System.currentTimeMillis()
-        val robots = HashMap<String, RobotsDecision>()
-        val lastHit = HashMap<String, Long>()
         val offers = mutableListOf<Offer>()
         val sources = mutableListOf<SourceStatus>()
 
@@ -53,8 +59,13 @@ object DeviceFetcher {
                     errors += "błędny adres"
                     continue
                 }
+                val refusal = refused[uri.host]
+                if (refusal != null) {
+                    errors += refusal
+                    continue
+                }
                 val origin = "${uri.scheme}://${uri.host}"
-                val decision = robots.getOrPut(origin) { loadRobots(origin, lastHit) }
+                val decision = robots.getOrPut(origin) { loadRobots(origin) }
                 if (decision is RobotsDecision.Blocked) {
                     errors += decision.reason
                     continue
@@ -64,7 +75,7 @@ object DeviceFetcher {
                     errors += "robots.txt sklepu nie pozwala automatom pobierać tej strony"
                     continue
                 }
-                politeWait(uri.host, lastHit)
+                politeWait(uri.host)
                 val html = attempt {
                     Http.getText(
                         url,
@@ -75,7 +86,14 @@ object DeviceFetcher {
                 }
                 val text = html.getOrNull()
                 if (text == null) {
-                    errors += SyncRepository.describe(html.exceptionOrNull() ?: Exception("błąd"))
+                    val e = html.exceptionOrNull() ?: Exception("błąd")
+                    val message = if (e is HttpException && e.code in REFUSAL_CODES) {
+                        "sklep odmówił dostępu (HTTP ${e.code}) – ponowię przy następnym odświeżeniu"
+                    } else {
+                        SyncRepository.describe(e)
+                    }
+                    if (e is HttpException && e.code in REFUSAL_CODES) refused[uri.host] = message
+                    errors += message
                     continue
                 }
                 val parsed = StructuredData.parse(text, url)
@@ -104,20 +122,24 @@ object DeviceFetcher {
         return DeviceBatch(offers, sources, startedAt)
     }
 
-    /** robots.txt: 404 i inne 4xx = brak ograniczeń; 401/403, 5xx, błąd sieci = nie pobieramy (ostrożnie). */
-    private suspend fun loadRobots(origin: String, lastHit: HashMap<String, Long>): RobotsDecision {
-        politeWait(URI(origin).host, lastHit)
+    /**
+     * robots.txt wg RFC 9309 (§2.3.1.3–2.3.1.4): odpowiedź 4xx (także 401/403) = plik „niedostępny",
+     * czyli brak ograniczeń – wtedy pobieramy stronę produktu; jeśli sklep blokuje i ją, dostaniemy błąd HTTP.
+     * 429, 5xx i błąd sieci = „nieosiągalny" → do następnej próby niczego nie pobieramy.
+     */
+    private suspend fun loadRobots(origin: String): RobotsDecision {
+        politeWait(URI(origin).host)
         val result = attempt { Http.getText("$origin/robots.txt", accept = "text/plain", maxBytes = 512L * 1024) }
         result.getOrNull()?.let { return RobotsDecision.Allowed(Robots.parse(it, AGENT_TOKEN)) }
         val e = result.exceptionOrNull()
-        return if (e is HttpException && e.code in 400..499 && e.code != 401 && e.code != 403) {
+        return if (e is HttpException && e.code in 400..499 && e.code != 429) {
             RobotsDecision.Allowed(RobotsRules.ALLOW_ALL)
         } else {
-            RobotsDecision.Blocked("sklep blokuje automat – robots.txt niedostępny (${SyncRepository.describe(e ?: Exception("błąd"))})")
+            RobotsDecision.Blocked("robots.txt chwilowo nieosiągalny (${SyncRepository.describe(e ?: Exception("błąd"))}) – ponowię przy następnym odświeżeniu")
         }
     }
 
-    private suspend fun politeWait(host: String, lastHit: HashMap<String, Long>) {
+    private suspend fun politeWait(host: String) {
         val last = lastHit[host]
         if (last != null) {
             val wait = PAUSE_MS - (System.currentTimeMillis() - last)
@@ -126,3 +148,5 @@ object DeviceFetcher {
         lastHit[host] = System.currentTimeMillis()
     }
 }
+
+private val REFUSAL_CODES = setOf(401, 403, 429)

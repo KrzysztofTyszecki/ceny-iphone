@@ -22,7 +22,17 @@ EXCLUDE_PATTERNS = [
     r"charger", r"ladowark", r"\bcable\b", r"\bkabel\b", r"\bfor iphone\b", r"\bdo iphone", r"compatible", r"kompatybil",
     r"\bduo\b", r"\bair\b",
 ]
-OTHER_STORAGE = re.compile(r"\b(64|128|512)\s*(gb|go)\b|\b[12]\s*tb\b")
+# Pojemności iPhone'ów w GB – każda poza monitorowaną oznacza inny wariant (do tego 1 TB / 2 TB).
+STORAGE_GB = (64, 128, 256, 512)
+
+
+def other_storage(target: int) -> re.Pattern:
+    others = "|".join(str(s) for s in STORAGE_GB if s != int(target))
+    return re.compile(rf"\b({others})\s*(gb|go)\b|\b[12]\s*tb\b")
+
+
+# zgodność wsteczna (wariant 256 GB)
+OTHER_STORAGE = other_storage(256)
 SIM_FREE_MARKERS = re.compile(r"sim[ -]?free|unlocked|bez simlock|odblokowan")
 
 AVAILABILITY_MAP = {
@@ -123,7 +133,7 @@ def product_mismatch(raw: RawOffer, product: dict) -> str | None:
         where = title + " " + normalize(raw.url)
         if not re.search(rf"\b{storage}\s*(gb|go|g|b)\b", where):
             return f"brak pojemności {storage} GB w nazwie/adresie"
-        if OTHER_STORAGE.search(where):
+        if other_storage(product["storage_gb"]).search(where):
             return "inna pojemność"
         title_ok = True
     for pat in EXCLUDE_PATTERNS:

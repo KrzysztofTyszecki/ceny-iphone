@@ -31,6 +31,8 @@ import pl.cenyiphone.core.Format
 import pl.cenyiphone.core.FxRate
 import pl.cenyiphone.core.Market
 import pl.cenyiphone.core.PriceAlert
+import pl.cenyiphone.core.ProductSpec
+import pl.cenyiphone.core.Products
 import pl.cenyiphone.data.SyncRepository
 import pl.cenyiphone.ui.MainActivity
 import java.util.concurrent.TimeUnit
@@ -111,13 +113,14 @@ object Notifications {
         return permitted && NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
-    fun showPriceAlert(context: Context, alert: PriceAlert, fx: FxRate?) {
+    fun showPriceAlert(context: Context, spec: ProductSpec, alert: PriceAlert, fx: FxRate?) {
         val best = alert.best
         val o = best.offer
         val m = o.market
+        val head = "${spec.label} · ${m.flag} ${m.shortLabel}"
         val title = when (alert.reason) {
-            AlertReason.DROP -> "${m.flag} ${m.shortLabel}: cena spadła o ${Format.plnWhole((alert.previousPln ?: best.pricePln) - best.pricePln)} – ${Format.plnWhole(best.pricePln)}"
-            AlertReason.DEAL, AlertReason.LEVEL_UP -> "${m.flag} ${m.shortLabel}: ${best.level.labelPl} – ${Format.plnWhole(best.pricePln)}"
+            AlertReason.DROP -> "$head: cena spadła o ${Format.plnWhole((alert.previousPln ?: best.pricePln) - best.pricePln)} – ${Format.plnWhole(best.pricePln)}"
+            AlertReason.DEAL, AlertReason.LEVEL_UP -> "$head: ${best.level.labelPl} – ${Format.plnWhole(best.pricePln)}"
         }
         val text = listOfNotNull(
             o.shop,
@@ -125,14 +128,15 @@ object Notifications {
             Format.money(o.price + o.shipping, o.currency) + if (m == Market.UK && fx != null) " (kurs ${Format.rate(fx.gbpPln)})" else "",
         ).joinToString(" · ")
         val big = text + (alert.previousPln?.let { "\nWcześniej najniżej: ${Format.plnWhole(it)}" } ?: "")
-        post(context, ID_DEAL_BASE + m.ordinal, title, text, big, o.url)
+        val index = Products.ALL.indexOf(spec).coerceAtLeast(0)
+        post(context, ID_DEAL_BASE + index * 10 + m.ordinal, title, text, big, o.url)
     }
 
     fun showTest(context: Context) {
         ensureChannel(context)
         post(
             context, ID_TEST,
-            "Test: 🇵🇱 PL: dobra oferta – 6 499 zł",
+            "Test: 256 GB · 🇵🇱 PL: dobra oferta – 6 499 zł",
             "Tak będzie wyglądać powiadomienie o promocji.",
             "Tak będzie wyglądać powiadomienie o promocji. To tylko test – cena jest przykładowa.",
             null,
