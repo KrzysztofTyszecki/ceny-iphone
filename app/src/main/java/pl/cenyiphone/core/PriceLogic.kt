@@ -270,7 +270,8 @@ object PriceLogic {
             feedError = feedProblem,
             warnings = warnings,
             deviceConfigJson = (if (feedUsable) feed!!.deviceJson else null) ?: prev.deviceConfigJson,
-            deviceLastRun = device?.ranAt ?: prev.deviceLastRun,
+            // Przebieg bez żadnego sprawdzonego sklepu (np. brak internetu) nie przesuwa terminu następnego odczytu.
+            deviceLastRun = device?.takeIf { it.sources.isNotEmpty() }?.ranAt ?: prev.deviceLastRun,
         ) to feedProblem
     }
 
@@ -279,21 +280,25 @@ object PriceLogic {
      * Gdy telefon w tym przebiegu nie czytał stron (limit częstotliwości), zostaje jego ostatni udany status.
      */
     fun mergeDeviceSources(server: List<SourceStatus>, previous: List<SourceStatus>, device: DeviceBatch?, now: Long): List<SourceStatus> {
-        if (device == null) {
-            val maxAge = Rules.OFFER_MAX_AGE_HOURS * Rules.HOUR_MS
-            return server.map { s ->
-                if (s.state != SourceState.ERROR) s
-                else previous.firstOrNull {
+        val maxAge = Rules.OFFER_MAX_AGE_HOURS * Rules.HOUR_MS
+        val byKey = device?.sources?.associateBy { it.shopKey } ?: emptyMap()
+        val merged = server.map { s ->
+            val d = byKey[s.shopKey]
+            when {
+                d != null && d.state == SourceState.ERROR ->
+                    d.copy(message = "serwer: ${s.message ?: "błąd"}; telefon: ${d.message ?: "błąd"}")
+                d != null -> d
+                s.state != SourceState.ERROR -> s
+                // Telefon tym razem nie sprawdzał sklepu (odstęp czasu albo brak internetu):
+                // zostaje ostatni udany odczyt z telefonu, jeśli ma najwyżej 72 h.
+                else -> previous.firstOrNull {
                     it.shopKey == s.shopKey && it.method == DEVICE_METHOD && it.state != SourceState.ERROR &&
                         it.checkedAt != null && now - it.checkedAt <= maxAge
+                } ?: device?.notChecked?.get(s.shopKey)?.let { reason ->
+                    s.copy(message = "serwer: ${s.message ?: "błąd"}; telefon: nie sprawdzono – $reason")
                 } ?: s
             }
         }
-        val byKey = device.sources.associateBy { it.shopKey }
-        val merged = server.map { s ->
-            val d = byKey[s.shopKey] ?: return@map s
-            if (d.state == SourceState.ERROR) d.copy(message = "serwer: ${s.message ?: "błąd"}; telefon: ${d.message ?: "błąd"}") else d
-        }
-        return merged + device.sources.filter { d -> server.none { it.shopKey == d.shopKey } }
+        return merged + (device?.sources ?: emptyList()).filter { d -> server.none { it.shopKey == d.shopKey } }
     }
 }

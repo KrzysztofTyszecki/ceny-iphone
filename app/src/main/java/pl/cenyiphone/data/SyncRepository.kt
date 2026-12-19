@@ -15,6 +15,7 @@ import pl.cenyiphone.core.DeviceConfig
 import pl.cenyiphone.core.FeedFormatException
 import pl.cenyiphone.core.FxFormatException
 import pl.cenyiphone.core.Market
+import pl.cenyiphone.core.Offline
 import pl.cenyiphone.core.ParsedFeed
 import pl.cenyiphone.core.PriceLogic
 import pl.cenyiphone.core.Products
@@ -22,6 +23,7 @@ import pl.cenyiphone.core.Rules
 import pl.cenyiphone.core.SourceState
 import pl.cenyiphone.widget.WidgetUpdater
 import pl.cenyiphone.work.Notifications
+import pl.cenyiphone.work.SyncScheduler
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -30,7 +32,8 @@ import kotlin.coroutines.cancellation.CancellationException
 /** Jeden przebieg aktualizacji: feed + kurs → walidacja i scalenie → zapis → odświeżenie widżetów. */
 object SyncRepository {
 
-    enum class Outcome { SUCCESS, FAILED_TRANSIENT, FAILED, NOT_CONFIGURED }
+    /** OFFLINE = telefon nie miał internetu – nic nie sprawdzono, ostatnie ceny zostają, ponowimy po powrocie sieci. */
+    enum class Outcome { SUCCESS, FAILED_TRANSIENT, FAILED, NOT_CONFIGURED, OFFLINE }
 
     private val mutex = Mutex()
 
@@ -63,24 +66,34 @@ object SyncRepository {
                 feeds.mapValues { it.value.await() } to fx.await()
             }
 
+            // Ani feed, ani kurs nie przyszły z powodu braku sieci → telefon jest offline: nie czytamy stron sklepów
+            // (to dałoby same „błędy"), a komunikat mówi wprost, że chodzi o internet w telefonie.
+            val offline = Offline.isOffline(feeds[Products.PRIMARY.id]?.exceptionOrNull()) && Offline.isOffline(fx.exceptionOrNull())
+            val offlineReason = if (offline) (NetworkStatus.problem(app) ?: "brak połączenia z internetem") +
+                " – ostatnie ceny zostają, sprawdzę ponownie, gdy wróci internet" else null
+            fun problem(e: Throwable?): String? = e?.let { if (offline && Offline.isOffline(it)) offlineReason else describe(it) }
+
             // Sklepy, których serwer nie mógł odczytać (blokada), telefon próbuje odczytać sam.
-            val devices = if (store.deviceFetchNow()) runDevice(store.read(), feeds, manual) else emptyMap()
+            val devices = if (!offline && store.deviceFetchNow()) runDevice(app, store.read(), feeds, manual) else emptyMap()
 
             val now = System.currentTimeMillis()
             val next = store.update { prev ->
                 PriceLogic.applySync(
                     prev = prev,
-                    feeds = feeds.mapValues { (_, r) -> PriceLogic.FeedResult(r.getOrNull(), r.exceptionOrNull()?.let(::describe)) },
+                    feeds = feeds.mapValues { (_, r) -> PriceLogic.FeedResult(r.getOrNull(), problem(r.exceptionOrNull())) },
                     fx = fx.getOrNull(),
-                    fxError = fx.exceptionOrNull()?.let(::describe),
+                    fxError = problem(fx.exceptionOrNull()),
                     now = now,
                     devices = devices,
                 )
             }
             notifyDeals(app, store, next, now)
+            // Część sklepów nie została sprawdzona, bo w trakcie zniknął internet – jedna dodatkowa próba po jego powrocie.
+            if (devices.values.any { it.notChecked.isNotEmpty() }) SyncScheduler.runWhenOnline(app)
             val primaryFeedError = feeds[Products.PRIMARY.id]?.exceptionOrNull()
             when {
                 next.lastError == null -> Outcome.SUCCESS
+                offline -> Outcome.OFFLINE
                 primaryFeedError is IOException || fx.exceptionOrNull() is IOException -> Outcome.FAILED_TRANSIENT
                 else -> Outcome.FAILED
             }
@@ -110,12 +123,12 @@ object SyncRepository {
         }
     }
 
-    private suspend fun runDevice(prev: AppState, feeds: Map<String, Result<ParsedFeed>>, manual: Boolean): Map<String, DeviceBatch> {
+    private suspend fun runDevice(context: Context, prev: AppState, feeds: Map<String, Result<ParsedFeed>>, manual: Boolean): Map<String, DeviceBatch> {
         val now = System.currentTimeMillis()
         val deadline = now + if (manual) DEVICE_BUDGET_MANUAL_MS else DEVICE_BUDGET_AUTO_MS
         val minInterval = if (manual) Rules.DEVICE_MANUAL_INTERVAL_MINUTES * 60_000L else Rules.DEVICE_AUTO_INTERVAL_HOURS * Rules.HOUR_MS
         // Jeden „odczytywacz" na cały przebieg: wspólne robots.txt, tempo i pamięć odmów dla obu wariantów.
-        val fetcher = DeviceFetcher()
+        val fetcher = DeviceFetcher(networkProblem = { NetworkStatus.problem(context) })
         val out = LinkedHashMap<String, DeviceBatch>()
         for (spec in Products.ALL) { // najpierw 256 GB (widżet)
             val data = prev.product(spec.id)
@@ -145,7 +158,7 @@ object SyncRepository {
             in 500..599 -> "serwer chwilowo niedostępny (HTTP ${e.code})"
             else -> "serwer odpowiedział HTTP ${e.code}"
         }
-        is UnknownHostException -> "brak połączenia z internetem"
+        is UnknownHostException -> "brak połączenia z internetem w telefonie"
         is SocketTimeoutException -> "przekroczono czas oczekiwania na odpowiedź"
         is FeedFormatException -> "błędny format danych: ${e.message}"
         is FxFormatException -> e.message ?: "błędny format kursu"

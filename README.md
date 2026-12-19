@@ -228,7 +228,7 @@ oferty, historię zmian cen, status każdego źródła oraz datę ostatniego spr
 
 * **APK nie zostało zbudowane w środowisku, w którym powstał projekt** (brak Android SDK i dostępu do repozytoriów Maven).
   Logika rdzenia (`core/`: walidacja, scalanie, progi, parsery feedu i kursów, formatowanie, rozmiary widżetu) została
-  skompilowana kompilatorem Kotlina i przechodzi 48 testów jednostkowych; serwer przechodzi 27 testów na danych syntetycznych.
+  skompilowana kompilatorem Kotlina i przechodzi 52 testy jednostkowe; serwer przechodzi 27 testów na danych syntetycznych.
   Warstwa Androida (widżet, WorkManager, DataStore, Compose) była starannie przejrzana, ale pierwszą kompilację zrobi
   workflow `build-apk` na GitHubie (albo Android Studio) – jeśli coś się nie skompiluje, log wskaże dokładne miejsce.
 * **Ceny ze stron sklepów nie były sprawdzone na żywo** z tego samego powodu – pierwszy przebieg w GitHub Actions pokaże w logu,
@@ -237,6 +237,10 @@ oferty, historię zmian cen, status każdego źródła oraz datę ostatniego spr
   konta Associates spełniającego warunki Amazon; Keepa jest płatne.
 * **Feedy afiliacyjne** wymagają akceptacji przez sklep/sieć i bywają aktualizowane raz dziennie – cena może się różnić
   od bieżącej o kilka godzin.
+* **Brak internetu w telefonie** (słaby zasięg, roaming, oszczędzanie baterii blokujące sieć w tle) nie jest traktowany jak
+  błąd sklepu: sklep, którego telefon nie zdążył sprawdzić, zachowuje status i cenę z ostatniego udanego odczytu (maks. 72 h,
+  z datą tamtego odczytu), a aplikacja ponawia próbę, gdy wróci sieć. Automatyczne sprawdzanie co 6 h uruchamia się tylko
+  przy dostępnym internecie. Jeśli telefon często odcina aplikacji sieć w tle, ustaw dla niej baterię „bez ograniczeń".
 * **Odczyt z telefonu też może zostać zablokowany** (sklep może odrzucać każdy automat, niezależnie od sieci). Wtedy w
   zestawieniu źródło ma status „serwer: …; telefon: …" i aplikacja zachowuje ostatnią poprawną cenę maks. 72 h.
 * **GitHub wyłącza harmonogram** workflow w repozytorium publicznym po 60 dniach bez żadnej aktywności (przyjdzie e-mail;

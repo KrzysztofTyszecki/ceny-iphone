@@ -91,4 +91,10 @@ data class DeviceConfig(val product: ProductRules, val shops: List<DeviceShop>) 
 }
 
 /** Wynik odczytu stron przez telefon w jednym przebiegu. */
-data class DeviceBatch(val offers: List<Offer>, val sources: List<SourceStatus>, val ranAt: Long)
+data class DeviceBatch(
+    val offers: List<Offer>,
+    val sources: List<SourceStatus>,
+    val ranAt: Long,
+    /** Sklepy, których telefon nie sprawdził, bo nie miał internetu (klucz [shopKey] → powód) – to nie są błędy sklepu. */
+    val notChecked: Map<String, String> = emptyMap(),
+)

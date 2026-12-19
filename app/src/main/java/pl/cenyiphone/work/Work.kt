@@ -14,6 +14,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
+import androidx.work.NetworkType
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -45,6 +47,11 @@ class PriceSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         SyncRepository.Outcome.NOT_CONFIGURED,
         SyncRepository.Outcome.FAILED -> Result.success() // błąd jest zapisany w stanie i widoczny w aplikacji
         SyncRepository.Outcome.FAILED_TRANSIENT -> if (runAttemptCount < 2) Result.retry() else Result.success()
+        SyncRepository.Outcome.OFFLINE -> {
+            // Bez internetu nie ma czego ponawiać co kilka minut – jedna próba zaraz po powrocie sieci.
+            SyncScheduler.runWhenOnline(applicationContext)
+            Result.success()
+        }
     }
 
     companion object {
@@ -58,12 +65,15 @@ class PriceSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 object SyncScheduler {
     private const val PERIODIC = "price-sync-periodic"
     private const val NOW = "price-sync-now"
+    private const val ONLINE = "price-sync-online"
 
     /** Ceny są sprawdzane co 6 h (≥ raz dziennie nawet przy oszczędzaniu baterii). Serwer odświeża feed 2× dziennie. */
     const val INTERVAL_HOURS = 6L
 
     fun schedulePeriodic(context: Context) {
+        // Tylko z internetem: system daje wtedy aplikacji sieć także w tle (oszczędzanie baterii, Doze).
         val request = PeriodicWorkRequestBuilder<PriceSyncWorker>(INTERVAL_HOURS, TimeUnit.HOURS)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
             .build()
         WorkManager.getInstance(context)
@@ -77,6 +87,16 @@ object SyncScheduler {
             .setInputData(workDataOf(PriceSyncWorker.KEY_MANUAL to true))
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
+    }
+
+    /** Jedna próba, gdy telefon znów będzie miał internet (po odświeżeniu bez sieci). */
+    fun runWhenOnline(context: Context) {
+        val request = OneTimeWorkRequestBuilder<PriceSyncWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setInitialDelay(1, TimeUnit.MINUTES)
+            .setInputData(workDataOf(PriceSyncWorker.KEY_MANUAL to true))
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(ONLINE, ExistingWorkPolicy.KEEP, request)
     }
 }
 

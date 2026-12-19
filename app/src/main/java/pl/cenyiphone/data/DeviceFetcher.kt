@@ -7,6 +7,7 @@ import pl.cenyiphone.core.DeviceShop
 import pl.cenyiphone.core.Market
 import pl.cenyiphone.core.Matching
 import pl.cenyiphone.core.Offer
+import pl.cenyiphone.core.Offline
 import pl.cenyiphone.core.ProductRules
 import pl.cenyiphone.core.RawOffer
 import pl.cenyiphone.core.Robots
@@ -22,7 +23,11 @@ import java.net.URI
  * z kilkusekundową przerwą i najwyżej co kilka godzin (patrz Rules.DEVICE_*_INTERVAL_*).
  * OkHttp pobiera strony skompresowane (gzip) – typowo kilkaset KB na stronę.
  */
-class DeviceFetcher {
+/**
+ * @param networkProblem sprawdza, czy aplikacja ma teraz internet (null = ma); bez internetu sklep jest
+ *   oznaczany jako „nie sprawdzono", a nie jako błąd sklepu.
+ */
+class DeviceFetcher(private val networkProblem: () -> String? = { null }) {
 
     private companion object {
         const val AGENT_TOKEN = "cenyiphone"
@@ -38,17 +43,38 @@ class DeviceFetcher {
 
     private sealed interface RobotsDecision {
         data class Allowed(val rules: RobotsRules) : RobotsDecision
-        data class Blocked(val reason: String) : RobotsDecision
+        data class Blocked(val reason: String, val offline: Boolean = false) : RobotsDecision
     }
 
     suspend fun run(product: ProductRules, shops: List<DeviceShop>, deadline: Long): DeviceBatch {
         val startedAt = System.currentTimeMillis()
         val offers = mutableListOf<Offer>()
         val sources = mutableListOf<SourceStatus>()
+        val notChecked = LinkedHashMap<String, String>()
 
         for (shop in shops) {
+            val problem = networkProblem()
+            if (problem != null) {
+                notChecked[shop.shopKey] = problem
+                continue
+            }
+            checkShop(shop, product, deadline, startedAt, offers, sources, notChecked)
+        }
+        return DeviceBatch(offers, sources, startedAt, notChecked)
+    }
+
+    private suspend fun checkShop(
+        shop: DeviceShop,
+        product: ProductRules,
+        deadline: Long,
+        startedAt: Long,
+        offers: MutableList<Offer>,
+        sources: MutableList<SourceStatus>,
+        notChecked: MutableMap<String, String>,
+    ) {
             val raws = mutableListOf<RawOffer>()
             val errors = mutableListOf<String>()
+            var offlineFailures = 0
             for (url in shop.urls) {
                 if (System.currentTimeMillis() > deadline) {
                     errors += "przekroczono limit czasu odświeżania"
@@ -67,6 +93,10 @@ class DeviceFetcher {
                 val origin = "${uri.scheme}://${uri.host}"
                 val decision = robots.getOrPut(origin) { loadRobots(origin) }
                 if (decision is RobotsDecision.Blocked) {
+                    if (decision.offline) {
+                        robots.remove(origin) // brak internetu to nie odpowiedź sklepu – spróbujemy ponownie
+                        offlineFailures++
+                    }
                     errors += decision.reason
                     continue
                 }
@@ -93,12 +123,19 @@ class DeviceFetcher {
                         SyncRepository.describe(e)
                     }
                     if (e is HttpException && e.code in REFUSAL_CODES) refused[uri.host] = message
+                    if (Offline.isOffline(e)) offlineFailures++
                     errors += message
                     continue
                 }
                 val parsed = StructuredData.parse(text, url)
                 if (parsed.isEmpty()) errors += "brak danych o cenie na stronie (zmiana strony lub blokada)"
                 raws += parsed
+            }
+
+            // Żadna strona nie dała się pobrać, bo telefon nie miał internetu → sklep nie był sprawdzony (to nie błąd sklepu).
+            if (raws.isEmpty() && shop.urls.isNotEmpty() && offlineFailures == shop.urls.size) {
+                notChecked[shop.shopKey] = networkProblem() ?: "brak internetu w telefonie podczas odczytu"
+                return
             }
 
             val evaluated = Matching.evaluateAll(raws, shop, product, System.currentTimeMillis())
@@ -118,8 +155,6 @@ class DeviceFetcher {
                     startedAt, 0,
                 )
             }
-        }
-        return DeviceBatch(offers, sources, startedAt)
     }
 
     /**
@@ -135,7 +170,10 @@ class DeviceFetcher {
         return if (e is HttpException && e.code in 400..499 && e.code != 429) {
             RobotsDecision.Allowed(RobotsRules.ALLOW_ALL)
         } else {
-            RobotsDecision.Blocked("robots.txt chwilowo nieosiągalny (${SyncRepository.describe(e ?: Exception("błąd"))}) – ponowię przy następnym odświeżeniu")
+            RobotsDecision.Blocked(
+                "robots.txt chwilowo nieosiągalny (${SyncRepository.describe(e ?: Exception("błąd"))}) – ponowię przy następnym odświeżeniu",
+                offline = Offline.isOffline(e),
+            )
         }
     }
 
