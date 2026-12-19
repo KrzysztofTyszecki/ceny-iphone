@@ -6,6 +6,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import kotlinx.coroutines.CancellationException
+import android.content.pm.ServiceInfo
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -42,7 +44,23 @@ import java.util.concurrent.TimeUnit
 /** Worker aktualizacji cen – uruchamiany okresowo i ręcznie (widżet / aplikacja). */
 class PriceSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
-    override suspend fun doWork(): Result = when (SyncRepository.sync(applicationContext, inputData.getBoolean(KEY_MANUAL, false))) {
+    override suspend fun doWork(): Result {
+        val manual = inputData.getBoolean(KEY_MANUAL, false)
+        // Ręczne odświeżenie trwa do ~2 min (strony sklepów). Jako usługa pierwszoplanowa ma internet także wtedy, gdy
+        // użytkownik wyjdzie z aplikacji, a system ogranicza sieć w tle. Gdy system nie pozwoli jej uruchomić – działamy dalej bez niej.
+        if (manual) {
+            try {
+                setForeground(Notifications.syncForegroundInfo(applicationContext))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // np. ForegroundServiceStartNotAllowedException (start z tła) – zostaje zwykła praca w tle
+            }
+        }
+        return outcome(SyncRepository.sync(applicationContext, manual))
+    }
+
+    private fun outcome(result: SyncRepository.Outcome): Result = when (result) {
         SyncRepository.Outcome.SUCCESS,
         SyncRepository.Outcome.NOT_CONFIGURED,
         SyncRepository.Outcome.FAILED -> Result.success() // błąd jest zapisany w stanie i widoczny w aplikacji
@@ -205,6 +223,10 @@ object Notifications {
             .setOngoing(true)
             .setSilent(true)
             .build()
-        return ForegroundInfo(ID_SYNC, notification)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(ID_SYNC, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(ID_SYNC, notification)
+        }
     }
 }

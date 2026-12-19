@@ -14,8 +14,16 @@ object NetworkStatus {
         return try {
             @Suppress("DEPRECATION")
             val blocked = cm.activeNetworkInfo?.detailedState == NetworkInfo.DetailedState.BLOCKED
-            if (blocked) return "system zablokował aplikacji internet w tle (oszczędzanie baterii lub danych)"
-            val network = cm.activeNetwork ?: return "brak połączenia z internetem"
+            val dataSaver = cm.isActiveNetworkMetered &&
+                cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+            if (blocked) {
+                return if (dataSaver) {
+                    "Oszczędzanie danych blokuje aplikacji internet w tle – zezwól jej na nieograniczone dane mobilne"
+                } else {
+                    "system zablokował aplikacji internet w tle (oszczędzanie baterii) – ustaw dla niej baterię bez ograniczeń"
+                }
+            }
+            val network = cm.activeNetwork ?: return "brak połączenia z internetem (sprawdź dane mobilne / roaming danych)"
             val caps = cm.getNetworkCapabilities(network) ?: return "brak połączenia z internetem"
             if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) "brak połączenia z internetem" else null
         } catch (e: SecurityException) {
