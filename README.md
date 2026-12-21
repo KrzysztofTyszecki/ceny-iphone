@@ -230,7 +230,7 @@ oferty, historię zmian cen, status każdego źródła oraz datę ostatniego spr
 
 * **APK nie zostało zbudowane w środowisku, w którym powstał projekt** (brak Android SDK i dostępu do repozytoriów Maven).
   Logika rdzenia (`core/`: walidacja, scalanie, progi, parsery feedu i kursów, formatowanie, rozmiary widżetu) została
-  skompilowana kompilatorem Kotlina i przechodzi 56 testów jednostkowych; serwer przechodzi 27 testów na danych syntetycznych.
+  skompilowana kompilatorem Kotlina i przechodzi 59 testów jednostkowych; serwer przechodzi 27 testów na danych syntetycznych.
   Warstwa Androida (widżet, WorkManager, DataStore, Compose) była starannie przejrzana, ale pierwszą kompilację zrobi
   workflow `build-apk` na GitHubie (albo Android Studio) – jeśli coś się nie skompiluje, log wskaże dokładne miejsce.
 * **Ceny ze stron sklepów nie były sprawdzone na żywo** z tego samego powodu – pierwszy przebieg w GitHub Actions pokaże w logu,

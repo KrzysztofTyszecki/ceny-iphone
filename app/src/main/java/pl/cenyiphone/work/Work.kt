@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import android.content.pm.ServiceInfo
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -26,6 +27,7 @@ import androidx.work.ListenableWorker.Result
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -64,7 +66,8 @@ class PriceSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         SyncRepository.Outcome.SUCCESS,
         SyncRepository.Outcome.NOT_CONFIGURED,
         SyncRepository.Outcome.FAILED -> Result.success() // błąd jest zapisany w stanie i widoczny w aplikacji
-        SyncRepository.Outcome.FAILED_TRANSIENT -> if (runAttemptCount < 2) Result.retry() else Result.success()
+        SyncRepository.Outcome.FAILED_TRANSIENT ->
+            if (!inputData.getBoolean(KEY_MANUAL, false) && runAttemptCount < 2) Result.retry() else Result.success()
         SyncRepository.Outcome.OFFLINE -> {
             // Bez internetu nie ma czego ponawiać co kilka minut – jedna próba zaraz po powrocie sieci.
             SyncScheduler.runWhenOnline(applicationContext)
@@ -98,13 +101,21 @@ object SyncScheduler {
             .enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 
-    /** Natychmiastowe odświeżenie. Celowo bez ograniczenia sieci – brak internetu ma zostać od razu zgłoszony. */
-    fun runNow(context: Context) {
+    /**
+     * Natychmiastowe odświeżenie. Celowo bez ograniczenia sieci – brak internetu ma zostać od razu zgłoszony.
+     * Trwające odświeżenie zostaje (drugie stuknięcie go nie przerywa), ale zlecenie, które tylko czeka
+     * (np. odroczone przez system albo po wcześniejszym błędzie), jest zastępowane nowym – rusza od razu.
+     */
+    suspend fun runNow(context: Context) {
+        val wm = WorkManager.getInstance(context.applicationContext)
+        val running = runCatching { wm.getWorkInfosForUniqueWorkFlow(NOW).first() }
+            .getOrDefault(emptyList())
+            .any { it.state == WorkInfo.State.RUNNING }
         val request = OneTimeWorkRequestBuilder<PriceSyncWorker>()
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setInputData(workDataOf(PriceSyncWorker.KEY_MANUAL to true))
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
+        wm.enqueueUniqueWork(NOW, if (running) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE, request)
     }
 
     /** Jedna próba, gdy telefon znów będzie miał internet (po odświeżeniu bez sieci). */

@@ -146,7 +146,7 @@ object PriceLogic {
     fun indicator(state: AppState, now: Long): SyncIndicator {
         val refreshing = state.refreshingSince
         return when {
-            refreshing != null && now - refreshing in 0..Rules.REFRESH_FLAG_TTL_MS -> SyncIndicator.REFRESHING
+            refreshing != null && now - refreshing in -Rules.REFRESH_FLAG_TTL_MS..Rules.REFRESH_FLAG_TTL_MS -> SyncIndicator.REFRESHING
             state.lastAttemptAt == null && state.lastSuccessAt == null -> SyncIndicator.NONE
             state.lastError != null -> SyncIndicator.WARNING
             state.lastSuccessAt == null -> SyncIndicator.WARNING

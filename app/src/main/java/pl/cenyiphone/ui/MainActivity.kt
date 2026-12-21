@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import pl.cenyiphone.core.AppState
 import pl.cenyiphone.data.StateStore
+import pl.cenyiphone.data.SyncRepository
 import pl.cenyiphone.work.Notifications
 import pl.cenyiphone.work.SyncScheduler
 
@@ -89,8 +90,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    val ui: StateFlow<UiModel> = combine(store.state, store.feedUrl, store.deviceFetch, store.notifications, ticker) { state, url, device, notify, now ->
-        UiModel(state, url, device, notify, now)
+    val ui: StateFlow<UiModel> = combine(store.state, store.feedUrl, store.deviceFetch, store.notifications, ticker) { state, url, device, notify, _ ->
+        // Zegar odczytany przy KAŻDEJ zmianie (nie z ostatniego „tyknięcia" sprzed nawet 30 s) – inaczej świeżo
+        // ustawiona flaga odświeżania wyglądała na „z przyszłości" i kółko pokazywało się dopiero po chwili.
+        UiModel(state, url, device, notify, System.currentTimeMillis())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiModel(AppState(), "", true, true, System.currentTimeMillis(), loading = true))
 
     init {
@@ -102,7 +105,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun refresh() = SyncScheduler.runNow(getApplication<Application>())
+    fun refresh() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            SyncRepository.markRefreshRequested(app)
+            SyncScheduler.runNow(app)
+        }
+    }
 
     fun saveSettings(url: String, deviceFetch: Boolean, notifications: Boolean) {
         viewModelScope.launch {

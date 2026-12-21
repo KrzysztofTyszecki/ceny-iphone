@@ -50,7 +50,7 @@ object Rules {
     const val ALERT_MIN_DROP_PLN = 100.0
 
     /** Po tylu ms flaga „odświeżanie" wygasa sama (np. gdy system zabił proces). */
-    const val REFRESH_FLAG_TTL_MS = 4 * 60 * 1000L
+    const val REFRESH_FLAG_TTL_MS = 6 * 60 * 1000L
 
     /** Odczyt stron sklepów przez telefon: automatycznie najwyżej co tyle godzin, ręcznie – co tyle minut. */
     const val DEVICE_AUTO_INTERVAL_HOURS = 11L

@@ -12,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import pl.cenyiphone.core.AppState
 import pl.cenyiphone.data.StateStore
+import pl.cenyiphone.data.SyncRepository
 import pl.cenyiphone.work.SyncScheduler
 
 /**
@@ -32,15 +33,15 @@ class PriceWidgetProvider : AppWidgetProvider() {
     override fun onEnabled(context: Context) {
         // pierwszy widżet na ekranie: upewnij się, że harmonogram działa i pobierz dane od razu
         SyncScheduler.schedulePeriodic(context)
-        SyncScheduler.runNow(context)
+        async(context) { SyncScheduler.runNow(context) }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == ACTION_REFRESH) {
             async(context) {
-                // natychmiastowa informacja zwrotna (niebieska kropka), potem właściwe odświeżenie w tle
-                WidgetUpdater.updateAll(context, showRefreshing = true)
+                // natychmiastowa informacja zwrotna (niebieska kropka, także w aplikacji), potem właściwe odświeżenie
+                SyncRepository.markRefreshRequested(context)
                 SyncScheduler.runNow(context)
             }
         }

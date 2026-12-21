@@ -40,6 +40,13 @@ object SyncRepository {
     private val mutex = Mutex()
 
     /** @param manual odświeżenie zlecone przez użytkownika (widżet / aplikacja) – krótszy limit odczytu stron przez telefon. */
+    /** Stuknięcie „odśwież": od razu kręcące się kółko w aplikacji i niebieska kropka w widżecie, zanim system uruchomi pracę. */
+    suspend fun markRefreshRequested(context: Context) {
+        val app = context.applicationContext
+        StateStore(app).update { it.copy(refreshingSince = System.currentTimeMillis()) }
+        WidgetUpdater.updateAll(app)
+    }
+
     suspend fun sync(context: Context, manual: Boolean = false): Outcome = mutex.withLock {
         val app = context.applicationContext
         val store = StateStore(app)
