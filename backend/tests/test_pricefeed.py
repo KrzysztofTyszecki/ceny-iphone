@@ -279,6 +279,20 @@ class AggregatorTest(unittest.TestCase):
         self.assertIn("srebrny", by_color["Silver"])
         self.assertIn("czarny", by_color["Black"])
 
+    def test_oleole_own_offers_only(self):
+        def page(name, seller, price="6799", cond="NewCondition"):
+            return json.dumps({"@type": "Product", "name": name, "offers": {
+                "@type": "Offer", "priceCurrency": "PLN", "price": price, "availability": "http://schema.org/InStock",
+                "itemCondition": "https://schema.org/" + cond, "seller": {"@type": "Organization", "name": seller}}})
+        name = "Apple iPhone 18 Pro Max 256B Funkcje AI 6,9\" 120Hz 48Mpix Błękit lodowca"   # „256B" – literówka sklepu
+        html = '<script type="application/ld+json">[' + ",".join([
+            page(name, "OleOle"), page(name, "Obcy Sprzedawca", "6100"), page(name, "OleOle", "6120", "UsedCondition"),
+        ]) + "]</script>"
+        feed = aggregator.build_feed({"product": PRODUCT, "shops": [shop("OleOle")]},
+                                     self.ctx({"https://www.oleole.pl/": html.encode()}))
+        self.assertEqual({(o["price"], o["seller"], o["color"]) for o in feed["offers"]}, {(6799.0, "OleOle", "Glacier")})
+        self.assertEqual(feed["sources"][0]["status"], "ok")
+
     def test_robots_disallow_reported(self):
         cfg = {"product": PRODUCT, "shops": [{"name": "Test", "market": "PL", "methods": [
             {"type": "structured-data", "urls": ["https://a.pl/forbidden/256gb"]}]}]}

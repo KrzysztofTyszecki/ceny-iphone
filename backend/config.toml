@@ -198,6 +198,31 @@ default_shipping = 0.0
   ]
 
 [[shops]]
+name = "OleOle"
+market = "PL"
+# Sklep grupy Euro-net (ta sama co RTV Euro AGD); w danych schema.org podaje sprzedawcę „OleOle".
+seller_allow = ["OleOle", "OleOle!", "oleole.pl", "Euro-net", "Euro-net Sp. z o.o."]
+seller_missing = "reject"
+sim_free_by_default = true
+default_shipping = 0.0          # „Darmowa dostawa" na kartach produktów
+
+  [[shops.methods]]
+  type = "structured-data"
+  seller_missing = "assume_shop"
+  urls_256 = [
+    "https://www.oleole.pl/telefony-komorkowe/apple-apple-iphone-18-pro-max-256gb-dark-gray.bhtml",
+    "https://www.oleole.pl/telefony-komorkowe/apple-iphone-18-pro-max-256gb-srebrny.bhtml",
+    "https://www.oleole.pl/telefony-komorkowe/apple-apple-iphone-18-pro-max-256gb-light-blue.bhtml",
+    "https://www.oleole.pl/telefony-komorkowe/apple-iphone-18-pro-max-256gb-funkcje-ai-6-9-120hz-48mpix-burgund.bhtml",
+  ]
+  urls_512 = [
+    "https://www.oleole.pl/telefony-komorkowe/apple-apple-iphone-18-pro-max-512gb-dark-gray.bhtml",
+    "https://www.oleole.pl/telefony-komorkowe/apple-apple-iphone-18-pro-max-512gb-silver.bhtml",
+    "https://www.oleole.pl/telefony-komorkowe/apple-iphone-18-pro-max-512gb-funkcje-ai-6-9-120hz-48mpix-blekit-lodowca.bhtml",
+    "https://www.oleole.pl/telefony-komorkowe/apple-iphone-18-pro-max-512gb-funkcje-ai-6-9-120hz-48mpix-burgund.bhtml",
+  ]
+
+[[shops]]
 name = "MediaMarkt"
 market = "PL"
 # Na mediamarkt.pl są też oferty marketplace (np. „Sprzedaż i wysyłka przez …") – te są odrzucane.

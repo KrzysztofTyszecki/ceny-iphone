@@ -79,6 +79,7 @@ Kurs walut telefon pobiera sam, bezpośrednio z oficjalnego API NBP (tabela A, k
 | **Apple UK** | Nie | `apple-store` – strona „Buy iPhone 18 Pro" zawiera listę wszystkich wariantów (nazwa z pojemnością i kolorem + cena); JSON-LD podaje tylko „od … do …". Nieoficjalne – zmiana strony = błąd źródła. | działa od razu (serwer) |
 | **Media Expert** | Nie | Własny program partnerski Media Expert (także w Webgains) → feed XML (`merchant-feed`). Zapasowo `structured-data` (4 kolory wpisane). | `structured-data`* od razu |
 | **RTV Euro AGD** | Nie | Własny Program Partnerski euro.com.pl → feed (`merchant-feed`). Zapasowo `structured-data` (adresy wpisane). | `structured-data`* od razu |
+| **OleOle** (grupa Euro-net) | Nie | `structured-data` (po 4 kolory dla 256 i 512 GB); outlet i obcy sprzedawcy są odrzucani. | `structured-data`* od razu |
 | **MediaMarkt** | Nie | Program partnerski (sieci afiliacyjne) → `merchant-feed`. Zapasowo `structured-data` (adresy ofert samego MediaMarkt wpisane; oferty marketplace są odrzucane). | `structured-data`* od razu |
 | **x-kom** | Nie | Program SalesMasters x-kom → feed, jeśli dostępny. Zapasowo `structured-data` (adres wpisany). | `structured-data`* od razu |
 | **Morele** | Nie | Feed z programu partnerskiego (format Google lub Ceneo XML). Zapasowo `structured-data` (4 karty wpisane) – przyjmowane tylko, gdy strona jawnie podaje Morele jako sprzedawcę (dużo kart to „Market"). | `structured-data`* od razu |
@@ -230,7 +231,7 @@ oferty, historię zmian cen, status każdego źródła oraz datę ostatniego spr
 
 * **APK nie zostało zbudowane w środowisku, w którym powstał projekt** (brak Android SDK i dostępu do repozytoriów Maven).
   Logika rdzenia (`core/`: walidacja, scalanie, progi, parsery feedu i kursów, formatowanie, rozmiary widżetu) została
-  skompilowana kompilatorem Kotlina i przechodzi 59 testów jednostkowych; serwer przechodzi 27 testów na danych syntetycznych.
+  skompilowana kompilatorem Kotlina i przechodzi 59 testów jednostkowych; serwer przechodzi 28 testów na danych syntetycznych.
   Warstwa Androida (widżet, WorkManager, DataStore, Compose) była starannie przejrzana, ale pierwszą kompilację zrobi
   workflow `build-apk` na GitHubie (albo Android Studio) – jeśli coś się nie skompiluje, log wskaże dokładne miejsce.
 * **Ceny ze stron sklepów nie były sprawdzone na żywo** z tego samego powodu – pierwszy przebieg w GitHub Actions pokaże w logu,
