@@ -96,10 +96,12 @@ default_shipping = 0.0
   type = "structured-data"      # zapasowo: dane schema.org ze stron produktów
   seller_missing = "assume_shop"
   urls_256 = [
+    "https://www.currys.co.uk/products/apple-iphone-18-pro-max-256-gb-burgundy-10310315.html",
     "https://www.currys.co.uk/products/apple-iphone-18-pro-max-256-gb-black-10310313.html",
     "https://www.currys.co.uk/products/apple-iphone-18-pro-max-256-gb-silver-10310314.html",
   ]
   urls_512 = [
+    "https://www.currys.co.uk/products/apple-iphone-18-pro-max-512-gb-burgundy-10310321.html",
     "https://www.currys.co.uk/products/apple-iphone-18-pro-max-512-gb-black-10310319.html",
     "https://www.currys.co.uk/products/apple-iphone-18-pro-max-512-gb-silver-10310320.html",
     "https://www.currys.co.uk/products/apple-iphone-18-pro-max-512-gb-glacier-10310323.html",
@@ -186,6 +188,7 @@ default_shipping = 0.0
   type = "structured-data"
   seller_missing = "assume_shop"
   urls_256 = [
+    "https://www.euro.com.pl/telefony-komorkowe/apple-iphone-18-pro-max-256gb-funkcje-ai-6-9-120hz-48mpix-burgund.bhtml",
     "https://www.euro.com.pl/telefony-komorkowe/apple-apple-iphone-18-pro-max-256gb-dark-gray.bhtml",
     "https://www.euro.com.pl/telefony-komorkowe/apple-iphone-18-pro-max-256gb-srebrny.bhtml",
     "https://www.euro.com.pl/telefony-komorkowe/apple-apple-iphone-18-pro-max-256gb-light-blue.bhtml",
@@ -240,6 +243,7 @@ default_shipping = 0.0
   type = "structured-data"
   seller_missing = "assume_shop"  # adresy poniżej to oferty samego MediaMarkt (numery 15073xx), nie marketplace
   urls_256 = [
+    "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-256-gb-burgund-mjxq4hxa-1507381.html",
     "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-256-gb-czarny-mjxn4hxa-1507379.html",
     "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-256-gb-srebrny-mjxp4hxa-1507380.html",
     "https://mediamarkt.pl/pl/product/_apple-iphone-18-pro-max-5g-256-gb-blekit-lodowca-mjxr4hxa-1507382.html",
